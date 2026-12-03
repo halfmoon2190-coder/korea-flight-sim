@@ -208,34 +208,46 @@ export class TaxiNet {
 
   nodeById(id) { return this.nodes[id]; }
 
-  /** Dijkstra: from → to (노드). 활주로 횡단은 벌점 */
-  path(fromId, toId, opts = {}) {
+  /** Dijkstra (이진 힙). toId가 있으면 도착 시 중단. 주기장은 목적지일 때만 들어감(통과 금지), 활주로 횡단은 벌점 */
+  tree(fromId, toId = null, opts = {}) {
     const dist = new Map([[fromId, 0]]), prev = new Map(), done = new Set();
-    const q = [[0, fromId]];
-    while (q.length) {
-      q.sort((a, b) => a[0] - b[0]);
-      const [d, id] = q.shift();
+    const h = [[0, fromId]];
+    const push = (it) => { h.push(it); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } };
+    const pop = () => {
+      const top = h[0], last = h.pop();
+      if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } }
+      return top;
+    };
+    while (h.length) {
+      const [d, id] = pop();
       if (done.has(id)) continue;
       done.add(id);
       if (id === toId) break;
+      const nodeHere = this.nodes[id];
+      if (nodeHere.kind === 'stand' && id !== fromId) continue;            // 주기장은 끝점
       for (const e of this.adj.get(id)) {
         const nb = e.a === id ? e.b : e.a;
         const node = this.nodes[nb];
-        if (node.kind === 'stand' && nb !== toId) continue;           // 다른 주기장 통과 금지
+        if (node.kind === 'stand' && toId !== null && nb !== toId) continue;
         if (node.kind === 'rwy' && nb !== toId && opts.noRwy?.(node)) continue;
         let w = e.len;
         if (e.kind === 'cross') w += 300;
         if (node.kind === 'rwy' && nb !== toId) w += 400;               // 활주로 횡단 벌점
         const nd = d + w;
-        if (nd < (dist.get(nb) ?? Infinity)) { dist.set(nb, nd); prev.set(nb, { id, e }); q.push([nd, nb]); }
+        if (nd < (dist.get(nb) ?? Infinity)) { dist.set(nb, nd); prev.set(nb, { id, e }); push([nd, nb]); }
       }
     }
-    if (!dist.has(toId)) return null;
+    return { fromId, dist, prev };
+  }
+  /** tree()의 결과에서 toId까지 경로 */
+  extract(t, toId) {
+    if (!t.dist.has(toId)) return null;
     const ids = [toId], edges = [];
     let cur = toId;
-    while (cur !== fromId) { const p = prev.get(cur); edges.unshift(p.e); ids.unshift(p.id); cur = p.id; }
-    return { ids, edges, nodes: ids.map(i => this.nodes[i]), dist: dist.get(toId) };
+    while (cur !== t.fromId) { const p = t.prev.get(cur); edges.unshift(p.e); ids.unshift(p.id); cur = p.id; }
+    return { ids, edges, nodes: ids.map(i => this.nodes[i]), dist: t.dist.get(toId) };
   }
+  path(fromId, toId, opts = {}) { return this.extract(this.tree(fromId, toId, opts), toId); }
 
   /** 출발 활주로 끝(이륙 방향 시단 쪽) 활주로 노드 */
   lineupNode(r, endIsA) {

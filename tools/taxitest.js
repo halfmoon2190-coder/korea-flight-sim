@@ -5,6 +5,10 @@ import { KT, FT, wrap180 } from '../js/sim/atmo.js';
 import { AIRPORTS } from '../js/geo/airports.js';
 import { toWorld } from '../js/geo/proj.js';
 import { TaxiNet } from '../js/world/taxinet.js';
+import { attachOsm } from '../js/world/osmnet.js';
+import { existsSync, readFileSync } from 'node:fs';
+
+const USE_OSM = !process.argv.includes('--approx');   // --approx: OSM 없이 근사 배치로 검증
 import { Taxi } from '../js/ops/taxi.js';
 
 const DT = 1 / 120;
@@ -22,7 +26,9 @@ export function prepare(a) {
     const r = runways.find(x => x.le === t.ref), rt = { x: -r.dir.z, z: r.dir.x };
     return { ...t, center: { x: r.center.x + r.dir.x * t.u + rt.x * t.v, z: r.center.z + r.dir.z * t.u + rt.z * t.v }, dir: r.dir, rt };
   });
-  const ap = { ...a, geo: { elev: a.elevFt * FT, runways, terminals } };
+  const ap = { ...a, geo: { elev: a.elevFt * FT, runways, terminals, tower: { x: 0, y: 0, z: 0 } } };
+  const f = new URL(`../data/osm/${a.icao}.json`, import.meta.url);
+  if (USE_OSM && existsSync(f) && attachOsm(ap, JSON.parse(readFileSync(f, 'utf8')))) return ap;
   ap.net = new TaxiNet(ap);
   return ap;
 }

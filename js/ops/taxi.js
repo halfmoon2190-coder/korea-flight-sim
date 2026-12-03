@@ -59,14 +59,22 @@ export class Taxi {
     const a = this.path[i - 1], b = this.path[i], L = this.cum[i] - this.cum[i - 1] || 1, t = (s - this.cum[i - 1]) / L;
     return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, seg: i - 1 };
   }
-  /** 다음 큰 방향 전환: { dist, angle(+오른쪽) } */
+  /** 다음 큰 방향 전환: { dist, angle(+오른쪽) } — 꼭짓점 앞뒤 20m 방향을 비교 (곡선 유도로의 촘촘한 꼭짓점도 감지) */
   nextTurn(from = this.s) {
+    const W = 20;
+    const turnAt = (i) => {
+      const si = this.cum[i], a = this.pointAt(si - W), b = this.path[i], c = this.pointAt(si + W);
+      const h1 = hdgOf({ x: b.x - a.x, z: b.z - a.z }), h2 = hdgOf({ x: c.x - b.x, z: c.z - b.z });
+      return ((h2 - h1 + 540) % 360) - 180;
+    };
     for (let i = 1; i < this.path.length - 1; i++) {
       if (this.cum[i] <= from + 1) continue;
-      const a = this.path[i - 1], b = this.path[i], c = this.path[i + 1];
-      const h1 = hdgOf({ x: b.x - a.x, z: b.z - a.z }), h2 = hdgOf({ x: c.x - b.x, z: c.z - b.z });
-      const d = ((h2 - h1 + 540) % 360) - 180;
-      if (Math.abs(d) > 20) return { dist: this.cum[i] - from, angle: d };
+      const d = turnAt(i);
+      if (Math.abs(d) <= 20) continue;
+      // 곡선이면 이어지는 꼭짓점 중 가장 크게 꺾이는 값
+      let best = d;
+      for (let j = i + 1; j < this.path.length - 1 && this.cum[j] < this.cum[i] + 2 * W; j++) { const dj = turnAt(j); if (Math.abs(dj) > Math.abs(best)) best = dj; }
+      return { dist: this.cum[i] - from, angle: best };
     }
     return null;
   }
@@ -121,8 +129,9 @@ export class Taxi {
       const ahead = (R.u - u0) * dirSign;
       if (ahead < minAhead && R !== (dirSign > 0 ? list[list.length - 1] : list[0])) continue;
       if (ahead < 0) continue;
+      const tr = this.net.tree(R.id);
       for (const S of stands) {
-        const p = this.net.path(R.id, S.id);
+        const p = this.net.extract(tr, S.id);
         if (!p) continue;
         const cost = p.dist + ahead * 0.6;
         if (!best || cost < best.cost) best = { R, S, p, cost };

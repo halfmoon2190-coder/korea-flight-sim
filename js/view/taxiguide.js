@@ -89,6 +89,15 @@ export function drawTaxiMap(cv, taxi, ac) {
     const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => P(t.center.x + t.dir.x * a * t.len / 2 + t.rt.x * b * t.wid / 2, t.center.z + t.dir.z * a * t.len / 2 + t.rt.z * b * t.wid / 2));
     g.beginPath(); c.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill();
   }
+  // OSM: 계류장 · 건물 (화면 근처만)
+  if (geo.osmGeo) {
+    const near = (pts) => pts.some(p => Math.abs(p.x - ac.pos.x) < 1500 && Math.abs(p.z - ac.pos.z) < 1500);
+    const poly = (pts) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...P(p.x, p.z)) : g.moveTo(...P(p.x, p.z))); g.closePath(); g.fill(); };
+    g.fillStyle = '#26332b';
+    for (const a of geo.osmGeo.aprons) if (near(a.outer)) poly(a.outer);
+    g.fillStyle = '#3a4a58';
+    for (const b of geo.osmGeo.buildings) if (b.size > 25 && near(b.rings[0].outer)) poly(b.rings[0].outer);
+  }
   // 유도로
   g.strokeStyle = '#596158'; g.lineWidth = Math.max(2, 23 * sc);
   g.beginPath();

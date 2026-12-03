@@ -6,6 +6,8 @@ import { loadHeightmaps, Terrain, TerrainRenderer, CITIES } from './terrain.js';
 import { buildRunway } from './runway.js';
 import { mulberry } from './world.js';
 import { TaxiNet, taxiPads } from './taxinet.js';
+import { attachOsm } from './osmnet.js';
+import { buildOsmFacilities } from './osmfacilities.js';
 
 /** 공항 정의 → 월드 좌표 기하 */
 function prepareAirport(ap) {
@@ -38,7 +40,12 @@ function prepareAirport(ap) {
 export async function createKoreaWorld(scene, quality, onProgress) {
   const hm = await loadHeightmaps('data/terrain/', (f) => onProgress?.(f * 0.7));
   const airports = AIRPORTS.map(ap => ({ ...ap, geo: prepareAirport(ap) }));
-  for (const ap of airports) { ap.net = new TaxiNet(ap); ap.geo.extraPads = taxiPads(ap.net); }
+  // 공항 시설: OpenStreetMap 데이터(data/osm)가 있으면 실제 배치, 없으면 근사 배치
+  const osmData = await Promise.all(airports.map(ap => fetch(`data/osm/${ap.icao}.json`).then(r => r.ok ? r.json() : null).catch(() => null)));
+  airports.forEach((ap, i) => {
+    if (attachOsm(ap, osmData[i])) return;
+    ap.net = new TaxiNet(ap); ap.geo.extraPads = taxiPads(ap.net);
+  });
   const terrain = new Terrain(hm, airports);
   const tr = new TerrainRenderer(terrain, quality);
   const group = new THREE.Group();
@@ -57,7 +64,7 @@ export async function createKoreaWorld(scene, quality, onProgress) {
       group.add(rwy.group);
       runways.push(rwy); ap.runwayObjs.push(rwy);
     }
-    group.add(buildFacilities(ap, quality));
+    group.add(ap.geo.osmGeo ? buildOsmFacilitiesAll(ap, quality) : buildFacilities(ap, quality));
   }
   onProgress?.(0.8);
 
@@ -145,6 +152,13 @@ function buildFacilities(ap, quality) {
   return g;
 }
 
+/* OSM 공항: 유도로(네트워크) + 계류장 · 건물 · 탑승교 · 관제탑 */
+function buildOsmFacilitiesAll(ap, quality) {
+  const g = buildOsmFacilities(ap, quality);
+  g.add(buildTaxiways(ap, quality));
+  return g;
+}
+
 /* 도시 건물 (도시마다 인스턴스 1개) */
 function buildCities(terrain, quality) {
   const g = new THREE.Group();
@@ -222,7 +236,7 @@ function buildTaxiways(ap, quality) {
     if (e.dead) continue;
     const A = net.nodes[e.a], B = net.nodes[e.b];
     const a = trim(A, B), b = trim(B, A);
-    if (e.kind !== 'stand') quad(conc, a, b, 23, 0.08);
+    if (e.kind !== 'stand') quad(conc, a, b, e.width || 23, 0.08);
     quad(yel, a, b, 0.45, 0.15);
     // 유도로 등 (파랑, 가장자리) — 60m 간격
     if (e.kind !== 'stand' && e.kind !== 'apron') {
@@ -237,7 +251,8 @@ function buildTaxiways(ap, quality) {
   // 교차점 모서리를 둥글게
   for (const n of net.nodes) {
     if (n.kind === 'rwy' || n.kind === 'stand') continue;
-    if (net.adj.get(n.id).length >= 2) disc(conc, n, 15, 0.075);
+    const es = net.adj.get(n.id).filter(e => e.kind !== 'stand');
+    if (es.length >= 2) disc(conc, n, es.length > 2 ? 15 : Math.max(...es.map(e => e.width || 23)) / 2, 0.075);
   }
   // 정지 위치 표지 (노란 실선 2 + 점선 2 대신 굵은 띠 2개) · 정지선 등(빨강)
   for (const h of net.holds) {

@@ -979,7 +979,7 @@ function windInfo() {
 function setupGate() {
   const apObj = korea.airports.find(a => a.icao === route.dep);
   const r = apObj?.geo.runways.find(x => x.le === route.depRwy || x.he === route.depRwy);
-  if (!apObj?.net || !r || !r.twy) { toast(`활주로 ${route.depRwy}는 유도로 자료가 없어 활주로에서 시작합니다`, 5000); return false; }
+  if (!apObj?.net || !r || !apObj.net.rwyNodes.get(r)) { toast(`활주로 ${route.depRwy}는 유도로 자료가 없어 활주로에서 시작합니다`, 5000); return false; }
   const endIsA = r.le === route.depRwy;
   const stands = apObj.net.stands.slice().sort(() => Math.random() - 0.5);
   for (const st of stands) {
@@ -1013,7 +1013,7 @@ function updateTaxi(dt) {
     const apObj = korea?.airports.find(a => a.icao === route.dest);
     const r = apObj?.geo.runways.find(x => x.le === route.destRwy || x.he === route.destRwy);
     let ok = false;
-    if (apObj?.net && r && r.twy) {
+    if (apObj?.net && r && apObj.net.rwyNodes.get(r)) {
       const v = Math.abs((ac.pos.x - r.A.x) * -r.dir.z + (ac.pos.z - r.A.z) * r.dir.x);
       const u = (ac.pos.x - r.A.x) * r.dir.x + (ac.pos.z - r.A.z) * r.dir.z;
       if (v < r.W && u > -100 && u < r.L + 100) ok = taxi.setupArrival(apObj, r, ac.pos, r.le === route.destRwy ? 1 : -1, ac.gs);
