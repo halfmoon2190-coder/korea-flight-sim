@@ -109,7 +109,10 @@ export class OsmTaxiNet extends TaxiNet {
       if (e.dead) continue;
       const A = this.nodes[e.a], B = this.nodes[e.b];
       const r = onRwy(A, -2);
-      if (r && onRwy(B, -2) === r) this.removeEdge(e);
+      if (!r || onRwy(B, -2) !== r) continue;
+      // 활주로와 거의 나란한 간선만 (가로지르는 유도로는 남겨 중심선에서 활주로 노드로 나눔)
+      const L = Math.hypot(B.x - A.x, B.z - A.z) || 1;
+      if (Math.abs(((B.x - A.x) * r.dir.x + (B.z - A.z) * r.dir.z) / L) > 0.9 || L < 5) this.removeEdge(e);
     }
 
     // 3) 끊어진 끝점을 가까운 간선에 붙임 (OSM 노드 미공유 보정)
@@ -199,10 +202,14 @@ export class OsmTaxiNet extends TaxiNet {
       const list = rwyOf.get(r).filter(n => this.adj.get(n.id).some(e => this.other(e, n.id).kind === 'hold')).sort((a, b) => a.u - b.u);
       if (list.length) this.rwyNodes.set(r, list);
     }
-    // 연결로 이름이 비어 있으면 근처 평행 유도로 이름
-    for (const e of this.edges) if (!e.dead && !e.name) {
-      const nb = [...this.adj.get(e.a), ...this.adj.get(e.b)].find(x => x.name && !x.dead);
-      if (nb) e.name = nb.name;
+    // 이름 없는 유도로: 이어진 유도로 이름을 물려받음 (계류장 통로 제외, 몇 단계까지)
+    for (let pass = 0; pass < 12; pass++) {
+      let changed = false;
+      for (const e of this.edges) if (!e.dead && !e.name && e.kind !== 'apron') {
+        const nb = [...this.adj.get(e.a), ...this.adj.get(e.b)].find(x => x !== e && x.name && !x.dead && x.kind !== 'apron' && !x.inherited);
+        if (nb) { e.name = nb.name; e.inherited = pass > 0; changed = true; }
+      }
+      if (!changed) break;
     }
 
     // 6) 주기장: parking_position (way: 통로 쪽 → 정지 위치, node: 정지 위치)
@@ -233,8 +240,23 @@ export class OsmTaxiNet extends TaxiNet {
       }
       return best;
     };
+    // 탑승교: 주기장 쪽 끝(tip) · 터미널 쪽 끝(root)
+    const jbs = (g.osmGeo?.jetBridges || []).filter(l => l.length >= 2);
+    const jbNear = (p) => {
+      let best = null;
+      for (const l of jbs) for (const [tip, root] of [[l[0], l[l.length - 1]], [l[l.length - 1], l[0]]]) {
+        const d = Math.hypot(tip.x - p.x, tip.z - p.z);
+        if (d < 45 && (!best || d < best.d)) best = { d, tip, root };
+      }
+      return best;
+    };
+    const aprons = g.osmGeo?.aprons || [];
+    const inApron = (p) => aprons.some(a => pointInRing(a.outer, p));
+    const termOk = terms.length > 0 || !jbs.length;        // 터미널 건물이 없고 탑승교만 있으면 탑승교로 판정
     const seen = new Set();
-    let auto = 1;
+    const rej = this.rejects = {};
+    const no = (k) => { rej[k] = (rej[k] || 0) + 1; };
+    const cand = [];
     for (const s of osm.stands || []) {
       let S, from;
       if (s.kind === 'way') {
@@ -243,45 +265,81 @@ export class OsmTaxiNet extends TaxiNet {
         if (ia && !ib) { S = b; from = a; }
         else if (ib && !ia) { S = a; from = b; }
         else {
-          const ta = nearTerm(a), tb = nearTerm(b);
+          const ta = termOk ? nearTerm(a) : null, tb = termOk ? nearTerm(b) : null;
+          const ja = jbNear(a), jb = jbNear(b);
           if (ta && tb) { if (ta.d < tb.d) { S = a; from = b; } else { S = b; from = a; } }
+          else if (ja || jb) { if ((ja?.d ?? 1e9) < (jb?.d ?? 1e9)) { S = a; from = b; } else { S = b; from = a; } }
           else { S = b; from = a; }
         }
       } else S = W(s.p);
-      if (onRwy(S, 80)) continue;
-      const t = nearTerm(S);
-      if (!t || t.d > 110) continue;                       // 터미널에 붙은 주기장만 (탑승교 · 기수 진입)
-      // 기수 방향: 터미널 벽을 바라봄
-      const faceDir = sub(t.q, S), fl = Math.hypot(faceDir.x, faceDir.z) || 1;
-      const fwd = from ? (() => { const d = sub(S, from), l = Math.hypot(d.x, d.z) || 1; return { x: d.x / l, z: d.z / l }; })() : { x: faceDir.x / fl, z: faceDir.z / fl };
+      if (onRwy(S, 80)) { no('rwy'); continue; }
+      const t0 = termOk ? nearTerm(S) : null, t = t0 && t0.d <= 110 ? t0 : null;
+      const jb = jbNear(S);
+      const contact = !!(t || jb);
+      if (!contact && !inApron(S)) { no('notApron'); continue; }
+      // 기수 방향: 주기장 선(way) 방향 > 터미널 · 탑승교 쪽 > 통로 반대쪽
+      let fwd = null;
+      if (from) { const d = sub(S, from), l = Math.hypot(d.x, d.z); if (l > 3) fwd = { x: d.x / l, z: d.z / l }; }
+      if (!fwd && t) { const d = sub(t.q, S), l = Math.hypot(d.x, d.z) || 1; fwd = { x: d.x / l, z: d.z / l }; }
+      if (!fwd && jb) { const d = sub(jb.root, S), l = Math.hypot(d.x, d.z) || 1; fwd = { x: d.x / l, z: d.z / l }; }
+      if (!fwd) {
+        const le0 = laneEdge(S, true);
+        if (!le0) { no('noLane'); continue; }
+        const d = sub(S, le0.q), l = Math.hypot(d.x, d.z) || 1; fwd = { x: d.x / l, z: d.z / l };
+      }
       // 통로: 정지 위치 뒤쪽(터미널 반대)으로 가장 가까운 유도로 · 통로
       const probe = { x: S.x - fwd.x * 45, z: S.z - fwd.z * 45 };
       const le = laneEdge(probe, false);
-      if (!le) continue;
+      if (!le) { no('noLane'); continue; }
       const dl = Math.hypot(le.q.x - S.x, le.q.z - S.z);
-      if (dl < 25 || dl > 150) continue;
-      // 통로 점이 정지 위치 뒤쪽이어야 함
-      if (dot(sub(le.q, S), fwd) > -15) continue;
-      // OSM 정지 위치는 보통 앞바퀴 정지선 → 기체 기준점(앞바퀴 11m 뒤)을 터미널 벽에서 26m 이상 떨어지게
-      if (t.d < 26) { S = { x: S.x - fwd.x * (26 - t.d), z: S.z - fwd.z * (26 - t.d) }; t.d = 26; }
-      let name = (s.ref || '').toString().trim();
-      if (!name) name = `R${auto++}`;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const P = this.splitExact(le.e, le.q, 4);
-      const back = sub(P, S), bl = Math.hypot(back.x, back.z);
-      const Sn = this.addNode(S.x, S.z, 'stand', { name, hdg: hdgOf({ x: -back.x / bl, z: -back.z / bl }), term: -1, lane: P.id, termDist: t.d, faceQ: t.q });
-      this.addEdge(P, Sn, 'stand', 'stand ' + name);
+      if (dl < 25 || dl > 150) { no('laneDist'); continue; }
+      if (dot(sub(le.q, S), fwd) > -15) { no('laneNotBehind'); continue; }
+      // 기체 기준점 위치 보정: 터미널 벽에서 26m 이상, 탑승교 끝은 기준점 앞 약 12m(앞문)
+      let faceQ = t?.q || jb?.root || null, termDist = t?.d ?? (jb ? Math.hypot(jb.root.x - S.x, jb.root.z - S.z) : 999);
+      if (t && t.d < 26) { S = { x: S.x - fwd.x * (26 - t.d), z: S.z - fwd.z * (26 - t.d) }; termDist = 26; }
+      if (!t && jb) { const ahead = dot(sub(jb.tip, S), fwd); if (ahead < 10) S = { x: S.x - fwd.x * (12 - ahead), z: S.z - fwd.z * (12 - ahead) }; }
+      cand.push({ S, ref: (s.ref || '').toString().trim(), contact, le, faceQ, termDist });
+    }
+    // 원격 주기장(탑승교 없음)은 탑승교 주기장이 적을 때만
+    const nContact = cand.filter(c => c.contact).length;
+    const use = cand.filter(c => c.contact || nContact < 10);
+    // 번호 없는 주기장: 터미널 방향으로 정렬해 1, 2, 3 …
+    const unnamed = use.filter(c => !c.ref);
+    if (unnamed.length) {
+      const ax = rws[0].dir;
+      unnamed.sort((p, q) => dot(p.S, ax) - dot(q.S, ax));
+      let k = 1;
+      const taken = new Set(use.map(c => c.ref));
+      for (const c of unnamed) { while (taken.has(String(k))) k++; c.ref = String(k++); }
+    }
+    for (const c of use) {
+      if (seen.has(c.ref)) { no('dup'); continue; }
+      seen.add(c.ref);
+      const P = this.splitExact(c.le.e, c.le.q, 4);
+      const back = sub(P, c.S), bl = Math.hypot(back.x, back.z);
+      const Sn = this.addNode(c.S.x, c.S.z, 'stand', { name: c.ref, hdg: hdgOf({ x: -back.x / bl, z: -back.z / bl }), term: -1, lane: P.id,
+        termDist: c.termDist, faceQ: c.contact ? c.faceQ : null, remote: !c.contact });
+      this.addEdge(P, Sn, 'stand', 'stand ' + c.ref);
       this.stands.push(Sn);
     }
 
-    // 7) 활주로에 닿지 못하는 주기장 제외, 이름 순 정렬
-    const anyRwy = [...this.rwyNodes.values()].flat();
-    if (anyRwy.length) {
-      const reach = this.tree(anyRwy[0].id).dist;
-      // 다른 활주로에서도 시도 (활주로 사이가 끊긴 경우)
-      for (const R of anyRwy.slice(1)) if (!reach.has(R.id)) for (const [k, v] of this.tree(R.id).dist) reach.set(k, v);
-      this.stands = this.stands.filter(s => reach.has(s.id));
+    // 7) 가장 큰 연결 부분(주기장이 가장 많이 닿는 곳)만 사용: 거기에 닿지 않는 주기장 · 활주로 노드 제외
+    const comp = new Map();
+    let best = null;
+    for (const S of this.stands) {
+      if (comp.has(S.lane)) continue;
+      const seen = new Set([S.lane]), stack = [S.lane];
+      while (stack.length) { const id = stack.pop(); for (const e of this.adj.get(id)) { const o = e.a === id ? e.b : e.a; if (!seen.has(o)) { seen.add(o); stack.push(o); } } }
+      for (const id of seen) comp.set(id, seen);
+      const ns = this.stands.filter(x => seen.has(x.id)).length;
+      if (!best || ns > best.ns) best = { seen, ns };
+    }
+    if (best) {
+      this.stands = this.stands.filter(s => best.seen.has(s.id));
+      for (const [r, list] of this.rwyNodes) {
+        const ok = list.filter(R => best.seen.has(R.id));
+        if (ok.length) this.rwyNodes.set(r, ok); else this.rwyNodes.delete(r);
+      }
     }
     const key = (n) => n.name.replace(/\d+/g, (d) => d.padStart(4, '0'));
     this.stands.sort((a, b) => key(a) < key(b) ? -1 : 1);

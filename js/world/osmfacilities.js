@@ -42,9 +42,16 @@ export function buildOsmFacilities(ap, quality) {
   const g = new THREE.Group();
   const og = ap.geo.osmGeo, elev = ap.geo.elev;
 
-  // ── 계류장 ──
+  // ── 계류장 (OSM 계류장 + 주기장마다 터미널 벽 ~ 통로 사이 포장: 계류장 자료가 빠진 곳 보완) ──
   const apr = [];
-  for (const a of og.aprons) fillPoly(apr, a.outer, a.holes, elev + 0.05);
+  for (const a of og.aprons) fillPoly(apr, a.outer, a.holes, elev + 0.10);
+  for (const s of ap.net?.stands || []) {
+    const P = ap.net.nodes[s.lane];
+    const h = s.hdg * Math.PI / 180, f = { x: Math.sin(h), z: -Math.cos(h) }, r = { x: -f.z, z: f.x };
+    const front = Math.min(s.faceQ ? s.termDist : 30, 45), back = Math.hypot(P.x - s.x, P.z - s.z) + 14, hw = 30;
+    const q = [[front, -hw], [front, hw], [-back, hw], [-back, -hw]].map(([a, b]) => ({ x: s.x + f.x * a + r.x * b, z: s.z + f.z * a + r.z * b }));
+    fillPoly(apr, [...q, q[0]], [], elev + 0.10);
+  }
   if (apr.length) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(apr, 3));
@@ -57,7 +64,7 @@ export function buildOsmFacilities(ap, quality) {
   // ── 건물 ──
   const pos = [], col = [];
   const c = new THREE.Color();
-  for (const b of og.buildings) {
+  for (const b of [...og.buildings, ...missingTerminals(ap)]) {
     if (b.kind === 'roof' && b.h < 4) continue;
     const pal = PAL[b.kind] || PAL.other;
     const top = elev + b.h, bot = elev + (b.minH || 0) - 1;
@@ -137,4 +144,27 @@ export function buildOsmFacilities(ap, quality) {
   const cab = new THREE.Mesh(new THREE.CylinderGeometry(10, 8, 8, 12), new THREE.MeshLambertMaterial({ color: 0x2c4a5c }));
   cab.position.set(tw.x, elev + twH + (drawn ? 4 : 4), tw.z); g.add(cab);
   return g;
+}
+
+/** 탑승교 뿌리 근처에 건물 자료가 없으면(예: 김해) 탑승교 뿌리 뒤로 근사 터미널 상자를 세움 */
+function missingTerminals(ap) {
+  const og = ap.geo.osmGeo, stands = (ap.net?.stands || []).filter(s => s.faceQ && !s.remote);
+  const near = (p) => og.buildings.some(b => b.size > 30 && b.rings[0].outer.some((q, i, o) => {
+    if (!i) return false;
+    const a = o[i - 1], dx = q.x - a.x, dz = q.z - a.z, L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2));
+    return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t) < 35;
+  }));
+  const lack = stands.filter(s => !near(s.faceQ));
+  if (lack.length < 2) return [];
+  // 주기장마다 탑승교 뿌리 뒤로 블록 하나 (겹쳐서 실제 배치의 곡선 · 꺾임을 따라감)
+  const out = [];
+  for (const s of lack) {
+    const h = s.hdg * Math.PI / 180, fx = Math.sin(h), fz = -Math.cos(h), ax = -fz, az = fx, q = s.faceQ;
+    const P = (a, d) => ({ x: q.x + ax * a + fx * d, z: q.z + az * a + fz * d });
+    const ring = [P(-36, 1), P(36, 1), P(36, 62), P(-36, 62)];
+    ring.push(ring[0]);
+    out.push({ kind: 'terminal', name: '(근사) 여객터미널', h: 18, minH: 0, rings: [{ outer: ring, holes: [] }], center: P(0, 31), size: 72 });
+  }
+  return out;
 }

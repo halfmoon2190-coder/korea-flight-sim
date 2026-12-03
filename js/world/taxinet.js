@@ -253,7 +253,10 @@ export class TaxiNet {
   lineupNode(r, endIsA) {
     const list = this.rwyNodes.get(r);
     if (!list) return null;
-    return endIsA ? list[0] : list[list.length - 1];
+    const n = endIsA ? list[0] : list[list.length - 1];
+    // 활주로 끝에서 450m 넘게 들어간 진입점뿐이면 (이륙 거리 부족) 게이트 출발 불가
+    if (n.u !== undefined && (endIsA ? n.u : r.L - n.u) > 450) return null;
+    return n;
   }
 
   /** 착륙 후 빠져나갈 활주로 노드: 진행 방향 앞쪽, 감속 가능한 첫 연결로 */
@@ -271,7 +274,7 @@ export class TaxiNet {
   describe(edges) {
     const out = [];
     for (const e of edges) {
-      if (['stand', 'apron'].includes(e.kind)) continue;
+      if (['stand', 'apron'].includes(e.kind) || !e.name) continue;
       if (out[out.length - 1] !== e.name) out.push(e.name);
     }
     return out;

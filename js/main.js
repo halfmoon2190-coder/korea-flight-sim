@@ -988,6 +988,7 @@ function setupGate() {
     ac.ctl.flapLever = 0; ac.flapPos = 0; ac.is1F = false; ac.ctl.sbArmed = false; ac.ctl.autobrake = 0;
     return true;
   }
+  toast(`활주로 ${route.depRwy} 끝까지 이어진 유도로 자료가 없어 활주로에서 시작합니다`, 5000);
   return false;
 }
 
@@ -1018,7 +1019,7 @@ function updateTaxi(dt) {
       const u = (ac.pos.x - r.A.x) * r.dir.x + (ac.pos.z - r.A.z) * r.dir.z;
       if (v < r.W && u > -100 && u < r.L + 100) ok = taxi.setupArrival(apObj, r, ac.pos, r.le === route.destRwy ? 1 : -1, ac.gs);
     }
-    if (ok) toast(`초록 안내선을 따라 ${taxi.routeText[0]} 유도로로 빠져나가 게이트 ${taxi.stand.name}로 가세요 (자동 활주: J)`, 6000);
+    if (ok) toast(`초록 안내선을 따라 ${taxi.routeText[0] ? taxi.routeText[0] + ' 유도로로 ' : ''}빠져나가 게이트 ${taxi.stand.name}로 가세요 (자동 활주: J)`, 6000);
     else taxiInPlanned = false;
   }
   if (taxi.active && taxi.mode === 'out' && !ac.wow) taxi.active = false;     // 안내 없이 이륙

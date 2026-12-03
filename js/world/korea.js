@@ -221,7 +221,7 @@ function buildTaxiways(ap, quality) {
     for (const k of [0, 2, 1, 0, 3, 2]) arr.push(p[k][0], elev + y, p[k][1]);
   };
   const disc = (arr, c, r, y) => {
-    const n = 14;
+    const n = 12;
     for (let i = 0; i < n; i++) {
       const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;
       arr.push(c.x, elev + y, c.z, c.x + Math.cos(a1) * r, elev + y, c.z + Math.sin(a1) * r, c.x + Math.cos(a0) * r, elev + y, c.z + Math.sin(a0) * r);
@@ -236,8 +236,8 @@ function buildTaxiways(ap, quality) {
     if (e.dead) continue;
     const A = net.nodes[e.a], B = net.nodes[e.b];
     const a = trim(A, B), b = trim(B, A);
-    if (e.kind !== 'stand') quad(conc, a, b, e.width || 23, 0.08);
-    quad(yel, a, b, 0.45, 0.15);
+    if (e.kind !== 'stand') quad(conc, a, b, e.width || 23, 0.14);
+    quad(yel, a, b, 0.45, 0.22);
     // 유도로 등 (파랑, 가장자리) — 60m 간격
     if (e.kind !== 'stand' && e.kind !== 'apron') {
       const L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.floor(L / 60);
@@ -252,7 +252,14 @@ function buildTaxiways(ap, quality) {
   for (const n of net.nodes) {
     if (n.kind === 'rwy' || n.kind === 'stand') continue;
     const es = net.adj.get(n.id).filter(e => e.kind !== 'stand');
-    if (es.length >= 2) disc(conc, n, es.length > 2 ? 15 : Math.max(...es.map(e => e.width || 23)) / 2, 0.075);
+    if (es.length < 2) continue;
+    if (es.length === 2) {          // 곧게 이어지는 곳은 원판 생략 (꺾인 곳만 이음매 메움)
+      const [p, q] = es.map(e => net.other(e, n.id));
+      const ax = n.x - p.x, az = n.z - p.z, bx = q.x - n.x, bz = q.z - n.z;
+      const c = (ax * bx + az * bz) / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1);
+      if (c > 0.985) continue;
+    }
+    disc(conc, n, es.length > 2 ? 15 : Math.max(...es.map(e => e.width || 23)) / 2, 0.135);
   }
   // 정지 위치 표지 (노란 실선 2 + 점선 2 대신 굵은 띠 2개) · 정지선 등(빨강)
   for (const h of net.holds) {
@@ -260,7 +267,7 @@ function buildTaxiways(ap, quality) {
     const dx = R.x - h.x, dz = R.z - h.z, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
     for (const off of [-1.2, 1.2]) {
       const c = { x: h.x + ux * off, z: h.z + uz * off };
-      quad(yel, { x: c.x - uz * 11.5, z: c.z + ux * 11.5 }, { x: c.x + uz * 11.5, z: c.z - ux * 11.5 }, 0.6, 0.16);
+      quad(yel, { x: c.x - uz * 11.5, z: c.z + ux * 11.5 }, { x: c.x + uz * 11.5, z: c.z - ux * 11.5 }, 0.6, 0.23);
     }
     for (let k = -2; k <= 2; k++) red.push(h.x - ux * 3 - uz * k * 4.5, elev + 0.45, h.z - uz * 3 + ux * k * 4.5);
   }

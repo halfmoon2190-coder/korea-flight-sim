@@ -96,6 +96,7 @@ function arrival(icao, rwyName, overshoot = false) {
   let n = 0;
   while (ac.gs > 35 * KT && n++ < 120 * 60) ac.step(DT);
   ac.ctl.brake = 0;
+  taxi.vacated = true; taxi.stage = 'done';     // 앞 비행의 상태가 남아 있어도 새 도착에서 초기화되는지 (같은 화면에서 두 번째 비행)
   const ok = taxi.setupArrival(ap, r, ac.pos, sg, ac.gs);
   check(`${icao} RWY ${rwyName} 착륙 → 게이트 경로`, ok, ok ? `출구 ${taxi.routeText[0]} · 게이트 ${taxi.stand.name} · ${Math.round(taxi.total)}m` : '');
   if (!ok) return;
@@ -126,10 +127,12 @@ if (process.argv[1].endsWith("taxitest.js")) {
 console.log("\n=== 유도로 네트워크 ===");
 for (const a of AIRPORTS) {
   const ap = prepare(a);
-  const rw = ap.geo.runways.filter(r => r.twy);
+  const ends = [];
+  for (const r of ap.geo.runways) for (const e of [true, false]) { const L = ap.net.lineupNode(r, e); if (L) ends.push([r, e, L]); }
   let reach = 0, total = 0;
-  for (const s of ap.net.stands) for (const r of rw) for (const e of [true, false]) { total++; if (ap.net.path(s.lane, ap.net.lineupNode(r, e).id)) reach++; }
-  check(`${a.icao}: 모든 게이트에서 모든 활주로(유도로 있는) 도달`, reach === total, `${reach}/${total}, 게이트 ${ap.net.stands.length}`);
+  for (const s of ap.net.stands) { const t = ap.net.tree(s.lane); for (const [, , L] of ends) { total++; if (t.dist.has(L.id)) reach++; } }
+  const names = ends.map(([r, e]) => e ? r.le : r.he).join(' ');
+  check(`${a.icao}${ap.osm ? ' (OSM)' : ''}: 모든 게이트에서 출발 가능한 모든 활주로 끝 도달`, reach === total && ends.length >= 2, `${reach}/${total}, 게이트 ${ap.net.stands.length}, 활주로 끝 ${names}`);
 }
 
 console.log('\n=== 출발 지상 활주 ===');

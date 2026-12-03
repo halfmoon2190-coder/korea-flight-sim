@@ -25,7 +25,7 @@ export class Taxi {
     this.stand = null; this.net = null; this.ap = null;
     this.push = null; this.waitT = 0; this.clearPending = null;
     this.devT = 0; this.fastT = 0; this.latT = 0; this.once = new Set(); this.standRemain = null;
-    this.taxiCleared = false;
+    this.taxiCleared = false; this.vacated = false;
   }
 
   /* ───────── 경로 ───────── */
@@ -282,7 +282,8 @@ export class Taxi {
         const v = Math.abs((ac.pos.x - r.A.x) * -r.dir.z + (ac.pos.z - r.A.z) * r.dir.x);
         if (v > r.W / 2 + 45 && !this.vacated) { this.vacated = true; this.stage = 'taxi'; this.taxiCleared = this.hooks.atc?.('taxiIn', { stand: this.stand, route: this.routeText }) ?? true; return 'vacated'; }
       }
-      if (this.stage === 'taxi' && this.standS - this.s < 80) this.stage = 'parking';
+      // (안전장치) 이탈 판정이 안 됐어도 게이트 80m 앞이면 주기 단계로
+      if ((this.stage === 'taxi' || this.stage === 'exit') && this.standS - this.s < 80) this.stage = 'parking';
       if (this.stage === 'parking') {
         // 정지 위치까지 남은 거리: 마지막 구간 방향으로 잰 부호 있는 거리 (지나치면 음수 — 경로 투영은 끝에서 멈추므로 따로 계산)
         const n = this.path.length, pe = this.path[n - 1], pa = this.path[n - 2];

@@ -20,7 +20,8 @@
 | 4 | 운항 준비(탑재·연료·이착륙 성능·FLEX), 오토브레이크, 복행, 체크리스트, 운항 평가서, 비행 기록부(CSV) | ✅ |
 | 5 | 날씨(바람·돌풍·난기류·시정·구름), 시간대(야간), 관제(ATC) 무전, 고장 훈련(엔진·기어·플랩·자동비행) | ✅ |
 | + | 3D 조종석, 계기판 크기 선택 | ✅ |
-| + | 게이트 푸시백 · 유도로 지상 활주(안내선 · 정지선 · 자동 지상 활주 · 지상관제) · 착륙 후 게이트 주기 · 순항 자동 빨리 감기 | 🧪 시험 중 |
+| + | 게이트 푸시백 · 유도로 지상 활주(안내선 · 정지선 · 자동 지상 활주 · 지상관제) · 착륙 후 게이트 주기 · 순항 자동 빨리 감기 | ✅ |
+| + | 실제 공항 배치(OpenStreetMap): 유도로 이름 · 계류장 · 터미널 건물 · 탑승교 · 주기장 번호, 지상 활주도 실제 유도로를 따라감 | 🧪 시험 중 |
 
 ## 구성
 
@@ -57,4 +58,6 @@ A320급 협동체 쌍발기의 공개 성능 수준을 참고한 가상 기체�
 - 지형 고도: [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen Terrarium).
   포함 자료: SRTM (NASA), GMTED2010 (USGS), ETOPO1 (NOAA) 등 — 각 자료의 출처 표기 조건에 따름
 - 공항 · 활주로 좌표: [OurAirports](https://ourairports.com/data/) — 퍼블릭 도메인
-- 터미널 · 유도로 · 게이트 배치와 도시 위치는 단순화한 근사값(유도로 이름 포함)이며 실제와 다를 수 있습니다. 관제 주파수 · 교신 내용은 가상입니다. 항공 운항에 사용할 수 없습니다.
+- 공항 유도로 · 계류장 · 건물 · 탑승교 · 주기장: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) — [ODbL 1.0](https://opendatacommons.org/licenses/odbl/).
+  `data/osm-raw/`(Overpass 원본) → `python3 tools/build_osm.py --raw data/osm-raw` → `data/osm/<ICAO>.json`. 원본은 `tools/osm-export.html`에서 받습니다.
+- OSM 자료가 없는 부분(김해 터미널 건물, 제주 주기장 번호)과 도시 위치는 근사값이며, OSM 자료가 없으면 공항 배치 전체를 근사 배치로 대체합니다. 관제 주파수 · 교신 내용은 가상입니다. 항공 운항에 사용할 수 없습니다.

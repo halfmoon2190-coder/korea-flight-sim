@@ -24,7 +24,17 @@
 - `js/ops/`: `checklists.js`, `monitor.js`(단계 감시·안정접근·평가), `atc.js`(지상관제 `ground()` 포함), `failures.js`,
   `taxi.js`(지상 활주: 푸시백 운동학 · 경로 진행 · 정지선 허가 · 자동 지상 활주(pure pursuit) · 평가)
 - `js/world/taxinet.js`: 공항 기하에서 유도로 그래프 자동 생성(평행 유도로 `twy.name`, 연결로 A1.., 평행 활주로 횡단로, 계류장 통로, 게이트 7개/터미널, 계류장 연결 P1..), Dijkstra
-  - 연결로 위치는 활주로 길이 비율 [0.02…0.98], 가까운 평행 활주로끼리 위치를 맞춰 횡단로를 만듦. 유도로가 없는 활주로(제주 13/31)는 지상 활주 불가 → 활주로 시작으로 대체
+  - (OSM 자료가 없을 때만 쓰는 근사 배치) 연결로 위치는 활주로 길이 비율 [0.02…0.98], 가까운 평행 활주로끼리 위치를 맞춰 횡단로를 만듦
+- `js/world/osmnet.js`: **OSM 공항 자료**(`data/osm/<ICAO>.json`)가 있으면 `attachOsm()`이 `ap.net`을 `OsmTaxiNet`(TaxiNet과 같은 API)으로 교체
+  - 유도로/taxilane → 노드·간선(OSM 노드 공유), 활주로와 나란한 간선 제거, 끊긴 끝점 6m 내 연결, 중심선 교차점 = rwy 노드(12m 내 병합)
+  - 정지선: rwy 노드에서 유도로를 따라 중심선 W/2+62m(OSM holding_position 우선), 교차점이 먼저 나오면 그 직전. hold→rwy는 직선 1개(taxi.js 조건)
+  - 주기장: parking_position(way 방향=기수) 중 터미널 110m 이내 또는 탑승교 끝 45m 이내. 기준점은 터미널 벽에서 26m 이상(앞바퀴 정지선 보정)
+  - 가장 큰 연결 부분만 사용. lineupNode는 활주로 끝 450m 이내 진입점만(아니면 게이트 출발 불가 → 활주로 시작)
+  - 이름 없는 유도로는 이웃 이름 상속, 번호 없는 주기장은 순서 번호
+- `js/world/osmfacilities.js`: 계류장(+주기장별 보완 포장), 건물 돌출(높이·층수, 기본값), 탑승교(OSM 또는 생성), 김해처럼 터미널 자료가 없으면 탑승교 뿌리 뒤 근사 블록
+- OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
+  (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
+- 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22
   - 지형 평탄화: `taxiPads(net)` → `ap.geo.extraPads` (korea.js에서 Terrain 생성 전에 설정)
 - `js/view/taxiguide.js`: 3D 초록 안내선 · 활성 정지선 등 · 지상 지도(기수 위)
 - `js/view/`: `model.js`(외부 기체), `cockpit.js`(3D 조종석), `camera.js`, `routeguide.js`(3D 링)
@@ -42,7 +52,8 @@
 npm install            # pngjs (지형 빌드 · 노선 테스트용)
 node tools/simtest.js  # 비행 물리 18항목
 node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→김해 실제 지형 자동비행 (약 28항목, 수 초)
-node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항)
+node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항, OSM 자료 사용)
+node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
 ```
 브라우저 확인은 로컬 서버(`python -m http.server`)를 띄운 뒤 Playwright로 `window.__kfs` 디버그 API를 사용
 (`setRoute`, `setScenario`, `setEnv`, `startFlight`, `ff(초)` 빨리 감기, `rig.set(view)`, `taxi`, `autoFf` 등).
