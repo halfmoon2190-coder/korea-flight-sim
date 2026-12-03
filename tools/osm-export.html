@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSM 공항 데이터 받기</title>
+<style>
+  :root { --bg: #0b1016; --panel: #121a23; --line: #2a3a4b; --text: #e6edf3; --muted: #8b9bab; --accent: #2ec5ff; --ok: #3ddc84; --bad: #ff5a4f; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; line-height: 1.6; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  ol { padding-left: 20px; margin: 6px 0; }
+  button { font: inherit; font-weight: 700; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--accent); background: #0f3a4d; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.small { padding: 4px 10px; font-size: 13px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 7px 6px; text-align: left; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  a { color: var(--accent); }
+  code { background: #1b2632; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>OSM 공항 데이터 받기</h1>
+  <p class="muted">Korea Flight Sim의 공항 그래픽(실제 유도로 · 계류장 · 건물 · 주기장)에 쓸 OpenStreetMap 데이터를 이 PC에서 받습니다.
+    한 번만 하면 됩니다. 개인정보는 보내거나 저장하지 않습니다.</p>
+
+  <div class="card">
+    <b>1단계 — 데이터 받기</b>
+    <p class="muted" style="margin:4px 0 10px">버튼을 누르면 인천 · 김해 · 제주 데이터를 차례로 받아 다운로드 폴더에 파일 3개로 저장합니다 (공항마다 10초~1분).
+      Chrome이 "여러 파일 다운로드"를 물으면 <b>허용</b>을 누르세요.</p>
+    <button id="go">데이터 받기</button>
+    <table>
+      <thead><tr><th>공항</th><th>상태</th><th>유도로</th><th>건물</th><th>주기장</th><th>파일</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <b>2단계 — GitHub에 올리기</b>
+    <ol>
+      <li>아래 링크를 엽니다 (GitHub 로그인 상태여야 합니다).<br>
+        <a href="https://github.com/halfmoon2190-coder/korea-flight-sim/upload/main/data/osm-raw" target="_blank" rel="noopener">github.com/…/korea-flight-sim/upload/main/data/osm-raw</a></li>
+      <li>다운로드 폴더의 <code>osm-raw-RKSI.json</code>, <code>osm-raw-RKPK.json</code>, <code>osm-raw-RKPC.json</code> 3개를 화면 가운데로 끌어다 놓습니다.</li>
+      <li>아래쪽 초록색 <b>Commit changes</b> 버튼을 누릅니다.</li>
+      <li>Claude에게 "올렸습니다"라고 알려 주세요. 변환 · 검사 · 반영은 Claude가 합니다.</li>
+    </ol>
+  </div>
+
+  <p class="muted">데이터 출처: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) · Overpass API</p>
+</main>
+<script>
+const AIRPORTS = [
+  { icao: 'RKSI', name: '인천', bbox: [37.402, 126.367, 37.519, 126.515] },
+  { icao: 'RKPK', name: '김해', bbox: [35.148, 128.900, 35.211, 128.976] },
+  { icao: 'RKPC', name: '제주', bbox: [33.479, 126.454, 33.542, 126.529] },
+];
+const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const AW = 'taxiway|taxilane|parking_position|jet_bridge|runway|apron|terminal|hangar|control_tower|holding_position';
+
+function query(a, useArea) {
+  const f = useArea ? '(area.a)' : `(${a.bbox.join(',')})`;
+  return `[out:json][timeout:180];
+${useArea ? `area["aeroway"="aerodrome"]["icao"="${a.icao}"]->.a;` : ''}
+(
+  nwr["aeroway"="aerodrome"]["icao"="${a.icao}"];
+  way["aeroway"~"^(${AW})$"]${f};
+  relation["aeroway"~"^(apron|terminal|hangar)$"]${f};
+  ${useArea ? `nwr["building"]${f};` : `nwr["building"]["aeroway"]${f};`}
+  node["aeroway"~"^(parking_position|holding_position|control_tower|gate)$"]${f};
+  nwr["man_made"="tower"]${f};
+);
+out body; >; out skel qt;`;
+}
+
+async function fetchOverpass(q) {
+  let last;
+  for (const url of SERVERS) {
+    try {
+      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }) });
+      if (!r.ok) { last = new Error(`${new URL(url).host}: HTTP ${r.status}`); continue; }
+      return await r.json();
+    } catch (e) { last = e; }
+  }
+  throw last;
+}
+
+function count(d) {
+  const els = d.elements || [];
+  return {
+    twy: els.filter(e => e.type === 'way' && /^(taxiway|taxilane)$/.test(e.tags?.aeroway || '')).length,
+    bld: els.filter(e => e.tags && (e.tags.building || /^(terminal|hangar)$/.test(e.tags.aeroway || ''))).length,
+    std: els.filter(e => e.tags?.aeroway === 'parking_position').length,
+  };
+}
+
+function save(name, data) {
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+const rows = document.getElementById('rows');
+const cell = {};
+for (const a of AIRPORTS) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${a.name} (${a.icao})</td><td class="st">대기</td><td class="t">-</td><td class="b">-</td><td class="s">-</td><td class="f">-</td>`;
+  rows.appendChild(tr);
+  cell[a.icao] = tr;
+}
+const results = {};
+
+async function one(a) {
+  const tr = cell[a.icao], st = tr.querySelector('.st');
+  st.textContent = '받는 중…'; st.className = 'st';
+  try {
+    let d = await fetchOverpass(query(a, true));
+    if (count(d).twy < 5) { st.textContent = '범위를 넓혀 다시 받는 중…'; d = await fetchOverpass(query(a, false)); }
+    d.icao = a.icao; d.fetched = new Date().toISOString().slice(0, 10);
+    const c = count(d);
+    tr.querySelector('.t').textContent = c.twy; tr.querySelector('.b').textContent = c.bld; tr.querySelector('.s').textContent = c.std;
+    results[a.icao] = d;
+    const name = `osm-raw-${a.icao}.json`;
+    save(name, d);
+    st.textContent = '완료'; st.className = 'st ok';
+    const f = tr.querySelector('.f'); f.innerHTML = '';
+    const b = document.createElement('button'); b.className = 'small'; b.textContent = '다시 저장'; b.onclick = () => save(name, d);
+    f.appendChild(b);
+  } catch (e) {
+    st.textContent = '실패: ' + (e.message || e) + ' — 잠시 뒤 다시 눌러 주세요'; st.className = 'st bad';
+  }
+}
+
+document.getElementById('go').onclick = async (ev) => {
+  ev.target.disabled = true;
+  for (const a of AIRPORTS) if (!results[a.icao]) await one(a);
+  ev.target.disabled = false;
+  ev.target.textContent = Object.keys(results).length === AIRPORTS.length ? '모두 받음 (다시 받기)' : '실패한 공항 다시 받기';
+};
+</script>
+</body>
+</html>

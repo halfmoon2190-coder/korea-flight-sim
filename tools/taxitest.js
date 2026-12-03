@@ -136,7 +136,7 @@ console.log('\n=== 출발 지상 활주 ===');
 departure('RKSI', '33L', 3, true);
 departure('RKSI', '15L', 9, false);     // 활주로 15R 횡단
 departure('RKPK', '36L', 2, true);
-departure('RKPC', '07', 5, true);
+departure('RKPC', '07', Math.min(5, prepare(AIRPORTS.find(a => a.icao === 'RKPC')).net.stands.length - 1), true);
 
 console.log('\n=== 도착 지상 활주 ===');
 arrival('RKSI', '33L');
