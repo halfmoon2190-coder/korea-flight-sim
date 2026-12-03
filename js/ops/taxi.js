@@ -24,7 +24,7 @@ export class Taxi {
     this.auto = false; this.events = [];
     this.stand = null; this.net = null; this.ap = null;
     this.push = null; this.waitT = 0; this.clearPending = null;
-    this.devT = 0; this.fastT = 0; this.latT = 0; this.once = new Set();
+    this.devT = 0; this.fastT = 0; this.latT = 0; this.once = new Set(); this.standRemain = null;
     this.taxiCleared = false;
   }
 
@@ -275,9 +275,14 @@ export class Taxi {
       }
       if (this.stage === 'taxi' && this.standS - this.s < 80) this.stage = 'parking';
       if (this.stage === 'parking') {
-        const d = this.standS - this.s;
+        // 정지 위치까지 남은 거리: 마지막 구간 방향으로 잰 부호 있는 거리 (지나치면 음수 — 경로 투영은 끝에서 멈추므로 따로 계산)
+        const n = this.path.length, pe = this.path[n - 1], pa = this.path[n - 2];
+        const lx = pe.x - pa.x, lz = pe.z - pa.z, ll = Math.hypot(lx, lz) || 1;
+        const d = Math.min(this.standS - this.s, ((pe.x - ac.pos.x) * lx + (pe.z - ac.pos.z) * lz) / ll);
+        this.standRemain = d;
         if (d < -4 && !this.once.has('over')) { this.once.add('over'); this.event('주기 위치를 지나쳐 정지', -3); }
-        if (gsKt < 0.5 && Math.abs(d) < 5) {
+        // 정지 위치 5m 앞부터는 (지나친 경우 포함) 멈추고 주기 브레이크를 걸면 주기 완료
+        if (gsKt < 0.5 && d < 5) {
           if (this.auto) ac.ctl.parking = true;
           if (ac.ctl.parking) { this.stage = 'parked'; this.active = false; this.auto = false; return 'parked'; }
         }
@@ -322,7 +327,10 @@ export class Taxi {
       if (st === 'hold' && h) lines.push(`<span class="warnc">정지선 대기</span> — 활주로 ${rwyName(h.rwy)} ${h.requested ? '허가 대기 중' : '정지하세요'}`);
       else if (h && h.s - this.s < 400) lines.push(`정지선(활주로 ${rwyName(h.rwy)})까지 ${km(h.s - this.s)} — 앞에서 정지`);
       else if (st === 'lineup') lines.push('활주로 정렬 — 이륙 허가 후 TOGA(4)/FLEX(3)');
-      else if (st === 'parking') lines.push(`정지 위치까지 <b>${Math.max(0, Math.round(this.standS - this.s))}m</b> — 정지 후 N(주기 브레이크)`);
+      else if (st === 'parking') {
+        const d = this.standRemain ?? (this.standS - this.s);
+        lines.push(d < -4 ? `정지 위치를 <b>${Math.round(-d)}m</b> 지나침 — 그대로 정지 후 N(주기 브레이크)` : `정지 위치까지 <b>${Math.max(0, Math.round(d))}m</b> — 정지 후 N(주기 브레이크)`);
+      }
       else if (st === 'exit') lines.push('감속 후 초록 안내선을 따라 활주로를 벗어나세요');
       const t = this.nextTurn();
       if (t && t.dist < 300 && st !== 'parking') lines.push(`${Math.round(t.dist)}m 앞 ${t.angle > 0 ? '오른쪽' : '왼쪽'} ${Math.abs(t.angle) > 60 ? '회전' : '방향 전환'}`);

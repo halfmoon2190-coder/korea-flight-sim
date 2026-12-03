@@ -72,7 +72,7 @@ function departure(icao, rwyName, standIdx, atcOn) {
   check('  활주로 정렬 상태 (방위 ±6°, 중심선 ±6m)', Math.abs(wrap180(ac.heading - rh)) < 6 && Math.abs(v) < 6);
 }
 
-function arrival(icao, rwyName) {
+function arrival(icao, rwyName, overshoot = false) {
   const ap = prepare(AIRPORTS.find(a => a.icao === icao));
   const ac = new Aircraft(() => ap.geo.elev);
   const taxi = new Taxi({ atc: () => true, info: () => {} });
@@ -95,6 +95,21 @@ function arrival(icao, rwyName) {
   if (!ok) return;
   taxi.auto = true;
   let vac = false;
+  if (overshoot) {
+    // 주기 직전에 수동으로 전환 → 게이트를 12m 지나쳐 정지 → N(주기 브레이크)이면 주기 완료 (지나침 감점)
+    sim(ac, taxi, 1500, () => taxi.stage === 'parking' && taxi.standRemain != null && taxi.standRemain < 25);
+    taxi.auto = false;
+    const n = taxi.path.length, pe = taxi.path[n - 1], pa = taxi.path[n - 2], L = Math.hypot(pe.x - pa.x, pe.z - pa.z);
+    const fx = (pe.x - pa.x) / L, fz = (pe.z - pa.z) / L;
+    ac.placeOnGround(pe.x + fx * 12, pe.z + fz * 12, (Math.atan2(fx, -fz) * 180 / Math.PI + 360) % 360);
+    ac.ctl.parking = false; ac.ctl.lever = 0;
+    const r1 = sim(ac, taxi, 3, (x) => x === 'parked');
+    ac.ctl.parking = true;
+    const r2 = sim(ac, taxi, 1, (x) => x === 'parked');
+    const over = taxi.events.some(e => /지나쳐/.test(e.text ?? e.msg ?? String(e)));
+    check('  게이트 12m 지나쳐 정지 → N이면 주기 완료 (지나침 감점)', r1.r !== 'parked' && r2.r === 'parked' && over, `남은 거리 ${taxi.standRemain?.toFixed(1)}m`);
+    return;
+  }
   const res = sim(ac, taxi, 1500, (x) => { if (x === 'vacated') vac = true; return x === 'parked'; });
   const d = Math.hypot(ac.pos.x - taxi.stand.x, ac.pos.z - taxi.stand.z);
   check('  활주로 이탈 → 게이트 주기 (주기 브레이크)', res.r === 'parked' && vac && ac.ctl.parking, `${(res.t / 60).toFixed(1)}분, 최대 ${res.maxGs.toFixed(0)}kt, 중심선 최대 ${res.maxXte.toFixed(1)}m`);
@@ -121,6 +136,8 @@ console.log('\n=== 도착 지상 활주 ===');
 arrival('RKSI', '33L');
 arrival('RKPK', '36L');
 arrival('RKPC', '07');
+arrival('RKSI', '33L', true);
+arrival('RKPK', '36L', true);
 
 console.log(failures ? `\n❌ 실패 ${failures}건` : '\n✅ 모든 지상 활주 검증 통과');
 process.exit(failures ? 1 : 0);
