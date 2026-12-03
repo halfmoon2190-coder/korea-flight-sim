@@ -3,7 +3,17 @@ import { AC } from '../sim/a320.js';
 
 export const CHECKLISTS = [
   {
-    id: 'before_to', title: '이륙 전 (BEFORE TAKEOFF)', phase: ['PREFLIGHT'],
+    id: 'before_start', title: '출발 전 (BEFORE PUSHBACK)', phase: ['PREFLIGHT', 'PUSHBACK'],
+    items: [
+      { t: '운항 준비 확인 (탑재 · 연료 · 이륙 성능)', note: '메뉴의 운항 준비 화면' },
+      { t: '목표 고도(FCU ALT) 설정', auto: (ac, ap) => ap.fcu.alt >= 3000 },
+      { t: '비행지시기(FD) 켬', auto: (ac, ap) => ap.fd, key: 'D' },
+      { t: '주기 브레이크 설정 (푸시백 전)', auto: (ac, ap, ctx) => ac.ctl.parking || (ctx.taxiStage && ctx.taxiStage !== 'gate'), key: 'N' },
+      { t: '푸시백 요청', auto: (ac, ap, ctx) => !!ctx.taxiStage && ctx.taxiStage !== 'gate', key: 'E' },
+    ],
+  },
+  {
+    id: 'before_to', title: '이륙 전 (BEFORE TAKEOFF)', phase: ['PREFLIGHT', 'TAXI_OUT'],
     items: [
       { t: '이륙 성능·속도 확인 (V1/VR/V2)', note: '운항 준비 화면 또는 속도계의 1·R·2 표시' },
       { t: '플랩 이륙 위치 (1+F 또는 2)', auto: (ac) => ac.ctl.flapLever === 1 || ac.ctl.flapLever === 2 },
@@ -44,20 +54,20 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'after_ldg', title: '착륙 후 (AFTER LANDING)', phase: ['ROLLOUT', 'TAXI'],
+    id: 'after_ldg', title: '착륙 후 (AFTER LANDING)', phase: ['ROLLOUT', 'TAXI', 'TAXI_IN'],
     items: [
       { t: '역추력 해제', auto: (ac) => !ac.ctl.rev },
       { t: '지상 스포일러 해제', auto: (ac) => !ac.ctl.sbArmed, key: 'Shift + /' },
       { t: '플랩 올림 (0)', auto: (ac) => ac.ctl.flapLever === 0, key: 'R' },
       { t: '오토브레이크 끔', auto: (ac) => ac.ctl.autobrake === 0, key: 'K' },
-      { t: '정지 후 주기 브레이크', auto: (ac) => ac.ctl.parking && ac.gs < 1, key: 'N' },
+      { t: '정지 후 주기 브레이크 (게이트 도착 시)', auto: (ac) => ac.ctl.parking && ac.gs < 1, key: 'N' },
     ],
   },
 ];
 
 export class ChecklistState {
   constructor() { this.reset(); }
-  reset() { this.manual = {}; this.done = {}; this.current = 'before_to'; }
+  reset() { this.manual = {}; this.done = {}; this.current = 'before_to'; this.allowed = null; }
   itemOk(cl, i, ac, ap, ctx) {
     const it = cl.items[i];
     if (this.manual[cl.id + i]) return true;
@@ -72,7 +82,7 @@ export class ChecklistState {
   /** 비행 단계에 맞는 체크리스트 자동 선택 */
   follow(phase) {
     const order = CHECKLISTS.map(c => c.id);
-    const target = CHECKLISTS.find(c => c.phase.includes(phase) && !this.done[c.id]);
+    const target = CHECKLISTS.find(c => c.phase.includes(phase) && !this.done[c.id] && (!this.allowed || this.allowed.includes(c.id)));
     if (target && order.indexOf(target.id) >= order.indexOf(this.current)) this.current = target.id;
   }
 }

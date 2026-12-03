@@ -21,7 +21,12 @@
 - `js/world/`: `world.js`(환경·시간대·연습 월드), `korea.js`·`terrain.js`(지형 LOD 청크, 공항 평탄화, 도시), `runway.js`, `clouds.js`
 - `js/geo/`: `proj.js`(LCC 투영, 자오선 수렴각, 자북 편차 8.5°W), `airports.js`(OurAirports 활주로 좌표 + 근사 터미널 배치)
 - `js/ui/`: `instruments.js`(PFD·엔진/시스템), `nd.js`, `minimap.js`, `ops.js`(운항 준비·체크리스트창·평가서·기록부), `landing.js`
-- `js/ops/`: `checklists.js`, `monitor.js`(단계 감시·안정접근·평가), `atc.js`, `failures.js`
+- `js/ops/`: `checklists.js`, `monitor.js`(단계 감시·안정접근·평가), `atc.js`(지상관제 `ground()` 포함), `failures.js`,
+  `taxi.js`(지상 활주: 푸시백 운동학 · 경로 진행 · 정지선 허가 · 자동 지상 활주(pure pursuit) · 평가)
+- `js/world/taxinet.js`: 공항 기하에서 유도로 그래프 자동 생성(평행 유도로 `twy.name`, 연결로 A1.., 평행 활주로 횡단로, 계류장 통로, 게이트 7개/터미널, 계류장 연결 P1..), Dijkstra
+  - 연결로 위치는 활주로 길이 비율 [0.02…0.98], 가까운 평행 활주로끼리 위치를 맞춰 횡단로를 만듦. 유도로가 없는 활주로(제주 13/31)는 지상 활주 불가 → 활주로 시작으로 대체
+  - 지형 평탄화: `taxiPads(net)` → `ap.geo.extraPads` (korea.js에서 Terrain 생성 전에 설정)
+- `js/view/taxiguide.js`: 3D 초록 안내선 · 활성 정지선 등 · 지상 지도(기수 위)
 - `js/view/`: `model.js`(외부 기체), `cockpit.js`(3D 조종석), `camera.js`, `routeguide.js`(3D 링)
 - `data/terrain/`: 높이맵 PNG(값 = (고도+500)×4, R상위·G하위 바이트). `node tools/build-terrain.mjs`로 재생성(AWS Terrain Tiles)
 - `vendor/three.module.min.js`: three.js r170 (빌드 도구 없음, ES 모듈 직접 로드)
@@ -37,9 +42,11 @@
 npm install            # pngjs (지형 빌드 · 노선 테스트용)
 node tools/simtest.js  # 비행 물리 18항목
 node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→김해 실제 지형 자동비행 (약 28항목, 수 초)
+node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항)
 ```
 브라우저 확인은 로컬 서버(`python -m http.server`)를 띄운 뒤 Playwright로 `window.__kfs` 디버그 API를 사용
-(`setRoute`, `setScenario`, `setEnv`, `startFlight`, `ff(초)` 빨리 감기, `rig.set(view)` 등).
+(`setRoute`, `setScenario`, `setEnv`, `startFlight`, `ff(초)` 빨리 감기, `rig.set(view)`, `taxi`, `autoFf` 등).
+`ff()`는 물리·AP·지상 활주만 진행하고 ATC·감시(monitor)·순항 자동 빨리 감기는 실제 프레임에서만 갱신됨에 유의.
 헤드리스 SwiftShader는 약 10fps이므로 시간 의존 테스트는 `ff()`를 쓸 것.
 
 ## 작업 방식
@@ -47,6 +54,13 @@ node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→
 - 개인정보(이메일 등)는 저장소에 넣지 않음. 관제 주파수·터미널 배치는 가상/근사임을 유지.
 - 실제 항공사·제조사 로고와 상표는 쓰지 않음(기체명 KF-320, 가상 도색).
 
+## 지상 활주 · 순항 빨리 감기 (2026-12 추가)
+- 시작 방식 `gate`: `setupGate()`가 출발 활주로까지 경로가 있는 게이트를 무작위 선택. 키 E 푸시백, J 자동 지상 활주.
+- 착륙 후 게이트까지(`store 'taxiIn'`, 기본 켬): 착륙 평가 후 45kt 이하에서 `taxi.setupArrival()`. 게이트에서 정지+주기 브레이크 → `monitor.t.stop` → 평가서.
+- 지상 시간 가속: 자동 지상 활주 · 푸시백 중 ×4까지. 틸러 조향각은 속도에 따라 감소(`tillerMax`, aircraft.js).
+- 순항 자동 빨리 감기(`store 'cruiseFf'` 0/2/4, 기본 4; `'todLead'` 3/5/8분): AP + 순항고도 ±400ft에서 켜지고, T/D까지 남은 시간 ≤ lead면 ×1 + 강하 준비 알림.
+- 체크리스트 `before_start`(게이트 출발 전용), `clState.allowed`로 시작 방식별 체크리스트만 따라감. 평가서에 '지상 활주' 항목.
+
 ## 남은 아이디어 (사용자에게 제안한 것)
-공항 추가(김포·청주 등), 실시간 날씨 연동, 승객 안내방송·만족도, 3D 조종석 개선(성능·가독성).
+김해 선회접근(Circling), 경유지 편집, 3D 조종석 클릭, 공항 추가(김포·청주 등), 실시간 날씨 연동, 승객 안내방송·만족도, 3D 조종석 개선(성능·가독성).
 측풍 자동착륙은 중심선에서 최대 약 11m 벗어날 수 있음(개선 여지). 착륙거리는 공식 기반(이륙거리만 물리 시뮬).

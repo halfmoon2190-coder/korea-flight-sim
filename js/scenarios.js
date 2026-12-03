@@ -60,6 +60,7 @@ export const SCENARIOS = [
 
 /* ───────── 2단계: 대한민국 노선 ───────── */
 export const ROUTE_STARTS = [
+  { id: 'gate', title: '게이트에서 출발 (푸시백 · 지상 활주)', desc: '터미널 게이트에서 푸시백 → 초록 안내선을 따라 유도로 지상 활주 → 활주로 정렬 → 이륙. E: 푸시백, J: 자동 지상 활주.' },
   { id: 'takeoff', title: '출발 활주로에서 이륙', desc: '출발 공항 활주로에 정렬된 상태에서 시작합니다.' },
   { id: 'cruise', title: '순항 중 (노선 중간)', desc: '출발·도착 공항의 중간 지점, 순항 고도에서 목적지 방향으로 비행 중.' },
   { id: 'app12', title: '도착 공항 접근 12NM', desc: '도착 활주로 12NM 앞, 3,000ft 수평, 200kt, 플랩 1.' },
@@ -76,6 +77,7 @@ export function findRunwayEnd(world, icao, name) {
 }
 
 export function setupRoute(ac, world, cfg, sp) {
+  if (cfg.start === 'gate') return;              // 게이트 배치는 지상 활주 모듈에서
   if (cfg.start === 'takeoff') {
     const { end } = findRunwayEnd(world, cfg.dep, cfg.depRwy);
     const p = end.thr.clone().addScaledVector(end.dir, 70);

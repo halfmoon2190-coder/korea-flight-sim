@@ -1,0 +1,127 @@
+// 지상 활주 검증: node tools/taxitest.js
+// 유도로 네트워크 · 푸시백 · 자동 지상 활주(정지선 · 활주로 정렬) · 착륙 후 게이트 주기
+import { Aircraft } from '../js/sim/aircraft.js';
+import { KT, FT, wrap180 } from '../js/sim/atmo.js';
+import { AIRPORTS } from '../js/geo/airports.js';
+import { toWorld } from '../js/geo/proj.js';
+import { TaxiNet } from '../js/world/taxinet.js';
+import { Taxi } from '../js/ops/taxi.js';
+
+const DT = 1 / 120;
+let failures = 0;
+const check = (name, ok, detail) => { console.log(`${ok ? '  ✅' : '  ❌'} ${name}${detail !== undefined ? ' — ' + detail : ''}`); if (!ok) failures++; };
+
+/** korea.js prepareAirport와 같은 기하 */
+export function prepare(a) {
+  const runways = a.runways.map(r => {
+    const A = toWorld(...r.a), B = toWorld(...r.b), L0 = Math.hypot(B.x - A.x, B.z - A.z);
+    const dir = { x: (B.x - A.x) / L0, z: (B.z - A.z) / L0 };
+    return { ...r, A, B, dir, center: { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }, hdg: (Math.atan2(dir.x, -dir.z) * 180 / Math.PI + 360) % 360, L: r.lenFt * FT, W: Math.round(r.widFt * FT) };
+  });
+  const terminals = a.terminals.map(t => {
+    const r = runways.find(x => x.le === t.ref), rt = { x: -r.dir.z, z: r.dir.x };
+    return { ...t, center: { x: r.center.x + r.dir.x * t.u + rt.x * t.v, z: r.center.z + r.dir.z * t.u + rt.z * t.v }, dir: r.dir, rt };
+  });
+  const ap = { ...a, geo: { elev: a.elevFt * FT, runways, terminals } };
+  ap.net = new TaxiNet(ap);
+  return ap;
+}
+
+function sim(ac, taxi, seconds, done) {
+  let maxXte = 0, maxGs = 0;
+  const n = Math.round(seconds / DT);
+  for (let i = 0; i < n; i++) {
+    taxi.preStep(DT, ac);
+    ac.step(DT);
+    taxi.postStep(DT, ac);
+    const r = taxi.update(DT, ac);
+    if (['taxi', 'parking'].includes(taxi.stage)) { maxXte = Math.max(maxXte, Math.abs(taxi.xte)); }
+    maxGs = Math.max(maxGs, ac.gs / KT);
+    if (ac.crashed) return { crashed: ac.crashed, maxXte, maxGs, t: i * DT };
+    if (done(r)) return { r, maxXte, maxGs, t: i * DT };
+  }
+  return { r: 'timeout', maxXte, maxGs, t: seconds };
+}
+
+function departure(icao, rwyName, standIdx, atcOn) {
+  const ap = prepare(AIRPORTS.find(a => a.icao === icao));
+  const ground = () => ap.geo.elev;
+  const ac = new Aircraft(ground);
+  const msgs = [];
+  const taxi = new Taxi({ atc: (k) => { msgs.push(k); return atcOn; }, info: () => {} });
+  const r = ap.geo.runways.find(x => x.le === rwyName || x.he === rwyName);
+  const stand = ap.net.stands[standIdx];
+  const ok = taxi.setupDeparture(ap, stand, r, r.le === rwyName);
+  check(`${icao} 게이트 ${stand.name} → RWY ${rwyName} 경로 생성`, ok, ok ? taxi.routeText.join(' ') + ` · ${Math.round(taxi.total)}m · 정지선 ${taxi.holds.length}` : '');
+  if (!ok) return;
+  ac.placeOnGround(stand.x, stand.z, stand.hdg);
+  ac.ctl.flapLever = 0; ac.flapPos = 0;
+  taxi.requestPushback();
+  let res = sim(ac, taxi, 200, () => taxi.stage === 'pushed');
+  const hdgE = taxi.path.length > 2 ? Math.atan2(taxi.path[1].x - taxi.path[0].x, -(taxi.path[1].z - taxi.path[0].z)) * 180 / Math.PI : 0;
+  check('  푸시백 완료 · 통로 방향 정렬', taxi.stage === 'pushed' && Math.abs(wrap180(ac.heading - hdgE)) < 3, `${res.t.toFixed(0)}초, 방위차 ${wrap180(ac.heading - hdgE).toFixed(1)}°`);
+  taxi.auto = true;
+  res = sim(ac, taxi, 1500, (x) => x === 'aligned');
+  const end = r.le === rwyName ? 1 : -1;
+  const rh = (Math.atan2(r.dir.x * end, -r.dir.z * end) * 180 / Math.PI + 360) % 360;
+  const v = (ac.pos.x - r.A.x) * -r.dir.z + (ac.pos.z - r.A.z) * r.dir.x;
+  check('  자동 지상 활주 → 활주로 정렬 정지', taxi.stage === 'lineup' && !res.crashed,
+    `${(res.t / 60).toFixed(1)}분, 최대 ${res.maxGs.toFixed(0)}kt, 중심선 최대 ${res.maxXte.toFixed(1)}m, 정렬 방위차 ${wrap180(ac.heading - rh).toFixed(1)}°, 활주로 중심 ${v.toFixed(1)}m`);
+  check('  경로 이탈 없음 (중심선 8m 이내) · 정지선 위반 없음', res.maxXte < 8 && !taxi.events.some(e => e.delta <= -15), taxi.events.map(e => e.text).join(', ') || '없음');
+  check('  정지선마다 허가 요청', taxi.holds.every(h => h.requested), msgs.join(','));
+  check('  활주로 정렬 상태 (방위 ±6°, 중심선 ±6m)', Math.abs(wrap180(ac.heading - rh)) < 6 && Math.abs(v) < 6);
+}
+
+function arrival(icao, rwyName) {
+  const ap = prepare(AIRPORTS.find(a => a.icao === icao));
+  const ac = new Aircraft(() => ap.geo.elev);
+  const taxi = new Taxi({ atc: () => true, info: () => {} });
+  const r = ap.geo.runways.find(x => x.le === rwyName || x.he === rwyName);
+  const sg = r.le === rwyName ? 1 : -1;
+  const hdg = (Math.atan2(r.dir.x * sg, -r.dir.z * sg) * 180 / Math.PI + 360) % 360;
+  // 착륙 활주 중: 접지 후 900m 지점, 60kt
+  const u = sg > 0 ? 900 : r.L - 900;
+  const p = { x: r.A.x + r.dir.x * u, z: r.A.z + r.dir.z * u };
+  ac.placeOnGround(p.x, p.z, hdg);
+  ac.ctl.parking = false; ac.ctl.flapLever = 0; ac.flapPos = 0;
+  const f = { x: Math.sin(hdg * Math.PI / 180), z: -Math.cos(hdg * Math.PI / 180) };
+  ac.vel.set(f.x * 60 * KT, 0, f.z * 60 * KT);
+  ac.ctl.brake = 0.35;
+  let n = 0;
+  while (ac.gs > 35 * KT && n++ < 120 * 60) ac.step(DT);
+  ac.ctl.brake = 0;
+  const ok = taxi.setupArrival(ap, r, ac.pos, sg, ac.gs);
+  check(`${icao} RWY ${rwyName} 착륙 → 게이트 경로`, ok, ok ? `출구 ${taxi.routeText[0]} · 게이트 ${taxi.stand.name} · ${Math.round(taxi.total)}m` : '');
+  if (!ok) return;
+  taxi.auto = true;
+  let vac = false;
+  const res = sim(ac, taxi, 1500, (x) => { if (x === 'vacated') vac = true; return x === 'parked'; });
+  const d = Math.hypot(ac.pos.x - taxi.stand.x, ac.pos.z - taxi.stand.z);
+  check('  활주로 이탈 → 게이트 주기 (주기 브레이크)', res.r === 'parked' && vac && ac.ctl.parking, `${(res.t / 60).toFixed(1)}분, 최대 ${res.maxGs.toFixed(0)}kt, 중심선 최대 ${res.maxXte.toFixed(1)}m`);
+  check('  주기 위치 오차 < 5m · 방위', d < 5 && Math.abs(wrap180(ac.heading - taxi.stand.hdg)) < 8, `${d.toFixed(1)}m, ${wrap180(ac.heading - taxi.stand.hdg).toFixed(1)}°`);
+}
+
+if (process.argv[1].endsWith("taxitest.js")) {
+console.log("\n=== 유도로 네트워크 ===");
+for (const a of AIRPORTS) {
+  const ap = prepare(a);
+  const rw = ap.geo.runways.filter(r => r.twy);
+  let reach = 0, total = 0;
+  for (const s of ap.net.stands) for (const r of rw) for (const e of [true, false]) { total++; if (ap.net.path(s.lane, ap.net.lineupNode(r, e).id)) reach++; }
+  check(`${a.icao}: 모든 게이트에서 모든 활주로(유도로 있는) 도달`, reach === total, `${reach}/${total}, 게이트 ${ap.net.stands.length}`);
+}
+
+console.log('\n=== 출발 지상 활주 ===');
+departure('RKSI', '33L', 3, true);
+departure('RKSI', '15L', 9, false);     // 활주로 15R 횡단
+departure('RKPK', '36L', 2, true);
+departure('RKPC', '07', 5, true);
+
+console.log('\n=== 도착 지상 활주 ===');
+arrival('RKSI', '33L');
+arrival('RKPK', '36L');
+arrival('RKPC', '07');
+
+console.log(failures ? `\n❌ 실패 ${failures}건` : '\n✅ 모든 지상 활주 검증 통과');
+process.exit(failures ? 1 : 0);
+}

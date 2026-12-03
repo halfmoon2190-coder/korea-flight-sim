@@ -3,7 +3,7 @@ import { AC } from '../sim/a320.js';
 import { KT, FT, NM, DEG } from '../sim/atmo.js';
 
 export const PHASE_KO = {
-  PREFLIGHT: '출발 준비', TAKEOFF: '이륙 활주', INITIAL_CLIMB: '초기 상승', CLIMB: '상승', CRUISE: '순항',
+  PREFLIGHT: '출발 준비', PUSHBACK: '푸시백', TAXI_OUT: '지상 활주(출발)', TAXI_IN: '지상 활주(도착)', TAKEOFF: '이륙 활주', INITIAL_CLIMB: '초기 상승', CLIMB: '상승', CRUISE: '순항',
   DESCENT: '강하', APPROACH: '접근', FINAL: '최종 접근', ROLLOUT: '착륙 활주', TAXI: '정지/지상', DONE: '종료',
 };
 
@@ -49,11 +49,19 @@ export class FlightMonitor {
     /* ── 단계 판별 ── */
     if (ac.wow) {
       if (!this.airborne) {
+        if (this.phase !== 'TAKEOFF') {
+          const ts = this.c.taxiStage?.();
+          this.setPhase(ts === 'push' || ts === 'pushWait' ? 'PUSHBACK' : ac.gs > 1.5 * KT ? 'TAXI_OUT' : 'PREFLIGHT');
+        }
         if (ac.gs > 30 * KT && ac.ctl.lever >= AC.detents.MCT - 0.01) this.setPhase('TAKEOFF');
         if (this.phase === 'TAKEOFF' && ac.ctl.lever < 0.05 && ac.gs > 40 * KT && !this.rto) { this.rto = true; this.add('takeoff', `이륙 중단(RTO) — ${Math.round(ac.ias)}kt에서 추력 IDLE`, 0); }
       } else {
-        this.setPhase(ac.gs > 30 * KT ? 'ROLLOUT' : 'TAXI');
-        if (ac.gs < 2 * KT) { this.stopTimer += dt; if (this.stopTimer > 3 && !this.t.stop) { this.t.stop = ac.time; this.finishRollout(); } } else this.stopTimer = 0;
+        const taxiIn = this.c.taxiIn?.();
+        this.setPhase(ac.gs > 30 * KT ? 'ROLLOUT' : taxiIn ? 'TAXI_IN' : 'TAXI');
+        if (taxiIn) {
+          // 게이트까지 지상 활주: 감속이 끝난 시점에 착륙 활주를 평가, 종료는 게이트 주기 시
+          if (ac.gs < 25 * KT && !this.rolloutDone && this.landing) { this.rolloutDone = true; this.finishRollout(true); }
+        } else if (ac.gs < 2 * KT) { this.stopTimer += dt; if (this.stopTimer > 3 && !this.t.stop) { this.t.stop = ac.time; if (!this.rolloutDone) this.finishRollout(); } } else this.stopTimer = 0;
       }
     } else {
       if (!this.airborne) { this.airborne = true; this.t.takeoff = ac.time; this.add('takeoff', `이륙 (${Math.round(ac.ias)}kt)`, 0); }
@@ -131,7 +139,8 @@ export class FlightMonitor {
     if (this.gates[500] && !this.gates[500].ok) this.add('landing', '500ft에서 불안정했는데도 착륙 (복행했어야 함)', -15);
   }
 
-  finishRollout() {
+  finishRollout(slow = false) {
+    this.rolloutDone = true;
     const { ac } = this.c;
     if (this.landing && this.c.landRwy) {
       const { rwy, end } = this.c.landRwy;
@@ -139,7 +148,7 @@ export class FlightMonitor {
       const roll = l.u - lt.u;
       this.rollDist = roll;
       if (Math.abs(l.v) > rwy.W / 2 || l.u > rwy.L) this.add('landing', '활주로 이탈', -25);
-      else this.add('landing', `착륙 활주 ${Math.round(roll)}m 후 정지 (활주로 ${Math.round(rwy.L - l.u)}m 남음)`, 0);
+      else this.add('landing', `착륙 활주 ${Math.round(roll)}m 후 ${slow ? '지상 활주 속도로 감속' : '정지'} (활주로 ${Math.round(rwy.L - l.u)}m 남음)`, 0);
     }
   }
 
@@ -148,7 +157,7 @@ export class FlightMonitor {
     const { ac } = this.c;
     const cats = [
       { id: 'takeoff', name: '이륙' }, { id: 'flight', name: '상승 · 순항 · 강하' },
-      { id: 'approach', name: '접근' }, { id: 'landing', name: '착륙' }, { id: 'proc', name: '절차 (체크리스트)' }, { id: 'fuel', name: '연료 관리' },
+      { id: 'approach', name: '접근' }, { id: 'landing', name: '착륙' }, { id: 'taxi', name: '지상 활주' }, { id: 'proc', name: '절차 (체크리스트)' }, { id: 'fuel', name: '연료 관리' },
     ];
     const out = [];
     for (const c of cats) {

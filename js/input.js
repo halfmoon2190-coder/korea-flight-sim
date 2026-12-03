@@ -19,6 +19,8 @@ export const ACTIONS = {
   autobrake: { label: '오토브레이크 단계 (끔/LO/MED/MAX)' },
   athr:      { label: '오토스로틀(A/THR) 켜기/끄기' },
   appr:      { label: 'APPR (ILS 자동접근) 대기' },
+  pushback:  { label: '푸시백 요청 (게이트)' },
+  autoTaxi:  { label: '자동 지상 활주 켜기/끄기' },
   none:      { label: '(사용 안 함)' },
 };
 
@@ -89,6 +91,8 @@ export class Input {
     if (code === 'KeyQ') return this.emit('action', 'panelLook');
     if (code === 'KeyK') return this.emit('action', 'autobrake');
     if (code === 'KeyU') return this.emit('action', 'guide');
+    if (code === 'KeyE') return this.emit('action', 'pushback');
+    if (code === 'KeyJ') return this.emit('action', 'autoTaxi');
     if (code === 'Comma') return this.emit('action', 'ndDn');
     if (code === 'Period') return this.emit('action', 'ndUp');
     if (code === 'Slash') return this.emit('action', shift ? 'spoilerArm' : 'spoiler');
@@ -134,6 +138,13 @@ export class Input {
       }
     });
     this.prevButtons = buttons;
+  }
+
+  /** 지상에서 조종사가 직접 조작 중인지 (자동 지상 활주 해제 판단) */
+  manualGround() {
+    const k = this.keys;
+    return Math.abs(this.roll) > 0.35 || ['KeyW', 'KeyS', 'PageUp', 'PageDown', 'KeyB', 'Space', 'KeyZ', 'KeyX'].some(c => k.has(c)) ||
+      this.held('thrUp') || this.held('thrDown') || this.held('brake') || this.held('rudderL') || this.held('rudderR');
   }
 
   held(action) {

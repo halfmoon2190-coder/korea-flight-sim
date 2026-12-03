@@ -44,6 +44,7 @@ export class Terrain {
       zone.pads.push({ cx: r.center.x, cz: r.center.z, dx: r.dir.x, dz: r.dir.z, hl: r.L / 2 + 380, hw, elev, blend: 700 });
       pts.push(r.center);
     }
+    for (const p of ap.geo.extraPads || []) zone.pads.push({ ...p, elev });
     for (const t of ap.geo.terminals) {
       zone.pads.push({ cx: t.center.x, cz: t.center.z, dx: t.dir.x, dz: t.dir.z, hl: t.len / 2 + 250, hw: (t.wid + t.apron) / 2 + 250, elev, blend: 700 });
       pts.push(t.center);

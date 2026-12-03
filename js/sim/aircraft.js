@@ -492,7 +492,7 @@ export class Aircraft {
     const gsKt = this.gs / KT;
     const tillerFade = clamp((45 - gsKt) / 25, 0, 1);
     const tiller = clamp(c.roll + c.rudder, -1, 1) * tillerFade;
-    this.steer = approach(this.steer, (c.rudder * 6 + tiller * 64) * DEG, 40 * DEG, dt);
+    this.steer = approach(this.steer, (c.rudder * 6 + tiller * tillerMax(gsKt)) * DEG, 40 * DEG, dt);
   }
 
   /* ───────── 파생 값 ───────── */
@@ -601,4 +601,9 @@ export class Aircraft {
       vls: (lever, is1F) => 1.23 * this.vs1g(lever, is1F, mass) * (lever === 0 ? 1.0 : 1),
     };
   }
+}
+
+/** 틸러 최대 조향각(도): 저속 64°, 속도가 붙을수록 줄어듦 (지상 활주 중 과조향 방지) */
+export function tillerMax(gsKt) {
+  return 64 * clamp(1 - (gsKt - 8) / 26, 0.15, 1);
 }

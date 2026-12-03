@@ -23,6 +23,12 @@
 <div id="radio" hidden><div id="radioFrom"></div><div id="radioKo"></div><div id="radioEn" class="muted small"></div></div>
 <div id="ecam" hidden><div id="ecamTitle"></div><ol id="ecamSteps"></ol><button id="ecamOk" class="ghost">확인 (창 닫기)</button></div>
 <canvas id="minimap" hidden></canvas>
+<div id="taxiPanel" hidden>
+  <div class="tp-head">🚖 지상 활주</div>
+  <canvas id="taxiMap"></canvas>
+  <div id="taxiInfo"></div>
+  <div class="tp-btns"><button data-act="pushback" id="tpPush">푸시백 (E)</button><button data-act="autoTaxi" id="tpAuto">자동 활주 (J)</button></div>
+</div>
 <!-- FCU: 자동비행 조작 패널 (마우스 클릭 · 휠) -->
 <div id="fcu" hidden>
   <div class="fcu-sec" data-k="spd"><div class="lbl">SPD</div><div class="win" id="fSpd" title="휠: ±1 (Shift ±10)">---</div>
@@ -87,6 +93,12 @@
       </div>
       <h3>시작 방식</h3>
       <div id="routeStarts" class="scen-list"></div>
+      <div class="row opt-row">
+        <label title="착륙 후 초록 안내선을 따라 유도로로 빠져나가 게이트에 주기하면 운항이 끝납니다"><input type="checkbox" id="optTaxiIn"> 착륙 후 게이트까지 지상 활주</label>
+        <label title="AP가 켜진 채 순항 고도에 도달하면 자동으로 시간을 빠르게 하고, 강하 시작점(T/D) 몇 분 전에 정상 속도로 돌아옵니다">순항 자동 빨리 감기
+          <select id="optCruiseFf"><option value="0">끔</option><option value="2">×2</option><option value="4">×4</option></select></label>
+        <label title="빨리 감기를 끝내는 시점 (강하 시작점까지 남은 시간)">강하 준비 알림 <select id="optTodLead"><option value="3">T/D 3분 전</option><option value="5">T/D 5분 전</option><option value="8">T/D 8분 전</option></select></label>
+      </div>
       <div id="routeInfo" class="speeds"></div>
       <div class="row brief-row"><button id="briefBtn">📝 운항 준비 (탑재 · 연료 · 성능)</button><span id="briefSum" class="muted small"></span></div>
     </div>
@@ -192,7 +204,9 @@
           <tr><td>C</td><td>체크리스트 창</td></tr>
           <tr><td>Q</td><td>계기판 크기 (크게 → 보통 → 작게 → 숨김) · 3D 조종석에서는 계기판 내려보기</td></tr>
           <tr><td>Shift + G</td><td>랜딩기어 중력 비상 내림 (기어 고장 시)</td></tr>
-          <tr><td>= / -</td><td>시간 가속 ×2 · ×4 · ×8 / 감속 (순항 중)</td></tr>
+          <tr><td>= / -</td><td>시간 가속 ×2 · ×4 · ×8 / 감속 (순항 중 · 자동 지상 활주 중 ×4까지)</td></tr>
+          <tr><td>E</td><td>푸시백 요청 (게이트 출발)</td></tr>
+          <tr><td>J</td><td>자동 지상 활주 켜기·끄기 (초록 안내선을 따라 자동 이동, 정지선에서 정지)</td></tr>
         </table>
         <h3>조이스틱 (기본 배정)</h3>
         <div id="padHelp" class="muted small"></div>
@@ -240,6 +254,17 @@
           <li><b>K 키</b> 오토브레이크: 이륙 전 MAX, 착륙 전 LO/MED. 착륙 후 자동 제동 → 정지까지.</li>
           <li><b>안정 접근</b>: 1000ft·500ft에서 기어·플랩 FULL·VAPP·강하율 1000fpm 이하·경로 정렬을 평가합니다. 불안정하면 <b>4(TOGA)로 복행</b>하세요.</li>
           <li>정지하면 <b>운항 평가서</b>가 나오고 <b>📒 비행 기록부</b>에 저장됩니다 (CSV로 엑셀 저장 가능).</li>
+        </ol>
+        <h3>게이트 출발 · 지상 활주</h3>
+        <ol class="tips">
+          <li>시작 방식 <b>게이트에서 출발</b> → 왼쪽 위 <b>지상 활주</b> 창에 게이트 번호와 지상 지도가 나옵니다.</li>
+          <li><b>E</b>: 푸시백 요청 → 토잉카가 기체를 뒤로 밀어 통로에 세웁니다 (주기 브레이크 설정됨).</li>
+          <li>지상 이동 중 플랩 이륙 위치(F) · 지상 스포일러 ARM · 오토브레이크 MAX를 준비하세요 (C 체크리스트).</li>
+          <li>직접 몰기: <b>N</b> 주기 브레이크 해제 → <b>W</b>로 추력을 살짝 → 스틱 좌우(또는 Z/X)로 앞바퀴 조향, <b>B</b> 브레이크. 직선 25kt · 회전 10kt 이하.</li>
+          <li><b>J</b>: 자동 지상 활주 — 초록 안내선을 따라가고 <b style="color:#ff5040">빨간 정지선</b> 앞에서 멈춰 활주로 진입 · 횡단 허가를 받습니다. 지루하면 <b>=</b> 키로 ×4까지 빨리 감기.</li>
+          <li>활주로에 정렬되면 자동 활주가 끝납니다 → N 해제 → TOGA(4)/FLX(3)로 이륙.</li>
+          <li>착륙 후(메뉴의 "게이트까지 지상 활주" 켜짐): 감속하면 안내선이 출구 유도로와 도착 게이트를 알려줍니다. 게이트 정지선에서 멈추고 <b>N</b>(주기 브레이크)을 걸면 운항 종료.</li>
+          <li><b>순항 자동 빨리 감기</b>: AP를 켠 채 순항 고도에 도달하면 자동으로 ×4(또는 ×2), 강하 시작점(T/D) 몇 분 전에 정상 속도로 돌아오며 알림이 나옵니다.</li>
         </ol>
         <h3>날씨 · 야간 · 관제 · 고장 (5단계)</h3>
         <ol class="tips">

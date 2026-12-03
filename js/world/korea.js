@@ -5,6 +5,7 @@ import { AIRPORTS } from '../geo/airports.js';
 import { loadHeightmaps, Terrain, TerrainRenderer, CITIES } from './terrain.js';
 import { buildRunway } from './runway.js';
 import { mulberry } from './world.js';
+import { TaxiNet, taxiPads } from './taxinet.js';
 
 /** 공항 정의 → 월드 좌표 기하 */
 function prepareAirport(ap) {
@@ -37,6 +38,7 @@ function prepareAirport(ap) {
 export async function createKoreaWorld(scene, quality, onProgress) {
   const hm = await loadHeightmaps('data/terrain/', (f) => onProgress?.(f * 0.7));
   const airports = AIRPORTS.map(ap => ({ ...ap, geo: prepareAirport(ap) }));
+  for (const ap of airports) { ap.net = new TaxiNet(ap); ap.geo.extraPads = taxiPads(ap.net); }
   const terrain = new Terrain(hm, airports);
   const tr = new TerrainRenderer(terrain, quality);
   const group = new THREE.Group();
@@ -109,16 +111,7 @@ function buildFacilities(ap, quality) {
     m.receiveShadow = quality !== 'low';
     g.add(m); return m;
   };
-  for (const r of ap.geo.runways) {
-    if (!r.twy) continue;
-    const rt = { x: -r.dir.z, z: r.dir.x }, s = r.twy.side, off = r.twy.off;
-    plane(r.center.x + rt.x * off * s, r.center.z + rt.z * off * s, r.dir, r.L - 150, 23, 0.08);
-    for (const u of [-r.L / 2 + 80, -r.L / 4, 0, r.L / 4, r.L / 2 - 80]) {
-      const vMid = (r.W / 2 + off) / 2 * s;
-      const m = plane(r.center.x + r.dir.x * u + rt.x * vMid, r.center.z + r.dir.z * u + rt.z * vMid, rt, off - r.W / 2, 23, 0.07);
-      void m;
-    }
-  }
+  g.add(buildTaxiways(ap, quality));
   for (const t of ap.geo.terminals) {
     // 계류장 (터미널 앞, 활주로 쪽)
     const side = Math.sign(t.v) || 1;
@@ -132,14 +125,17 @@ function buildFacilities(ap, quality) {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(t.wid + 14, 3, t.len + 20), roofMat);
     roof.position.set(t.center.x, elev + t.h + 1.5, t.center.z); roof.rotation.y = b.rotation.y;
     g.add(roof);
-    // 탑승교 (간단한 막대)
-    for (let k = -3; k <= 3; k++) {
-      const jb = new THREE.Mesh(new THREE.BoxGeometry(30, 4, 4), termMat);
-      const u = k * t.len / 8;
-      jb.position.set(t.center.x + t.dir.x * u - t.rt.x * side * (t.wid / 2 + 15), elev + 5, t.center.z + t.dir.z * u - t.rt.z * side * (t.wid / 2 + 15));
-      jb.rotation.y = b.rotation.y + Math.PI / 2;
-      g.add(jb);
-    }
+  }
+  // 탑승교: 주기장마다 터미널 벽에서 22m
+  for (const st of ap.net.stands) {
+    const t = ap.geo.terminals[st.term];
+    const side = Math.sign(t.v) || 1, out = { x: -t.rt.x * side, z: -t.rt.z * side };
+    const du = (st.x - t.center.x) * t.dir.x + (st.z - t.center.z) * t.dir.z;
+    const fx = t.center.x + t.dir.x * du + out.x * t.wid / 2, fz = t.center.z + t.dir.z * du + out.z * t.wid / 2;
+    const jb = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 22), termMat);
+    jb.position.set(fx + out.x * 11 - t.dir.x * 3, elev + 5, fz + out.z * 11 - t.dir.z * 3);
+    jb.rotation.y = -Math.atan2(out.x, -out.z);
+    g.add(jb);
   }
   const tw = ap.geo.tower;
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4, 6, 60, 12), new THREE.MeshLambertMaterial({ color: 0xd8d8d0 }));
@@ -196,4 +192,81 @@ function buildCities(terrain, quality) {
   const lights = new THREE.Points(lg, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, fog: true }));
   lights.frustumCulled = false;
   return { group: g, lights };
+}
+
+/* 유도로 포장 · 중심선 · 정지 위치 표지 · 유도로 등 (네트워크에서 생성) */
+function buildTaxiways(ap, quality) {
+  const net = ap.net, elev = ap.geo.elev;
+  const g = new THREE.Group();
+  const conc = [], yel = [], red = [], blue = [];
+  const quad = (arr, a, b, w, y) => {
+    const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz);
+    if (L < 0.5) return;
+    const nx = -dz / L * w / 2, nz = dx / L * w / 2;
+    const p = [[a.x + nx, a.z + nz], [b.x + nx, b.z + nz], [b.x - nx, b.z - nz], [a.x - nx, a.z - nz]];
+    for (const k of [0, 2, 1, 0, 3, 2]) arr.push(p[k][0], elev + y, p[k][1]);
+  };
+  const disc = (arr, c, r, y) => {
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;
+      arr.push(c.x, elev + y, c.z, c.x + Math.cos(a1) * r, elev + y, c.z + Math.sin(a1) * r, c.x + Math.cos(a0) * r, elev + y, c.z + Math.sin(a0) * r);
+    }
+  };
+  const trim = (n, other) => {
+    if (n.kind !== 'rwy') return n;
+    const d = Math.hypot(other.x - n.x, other.z - n.z), t = (n.rwy.W / 2 - 1) / d;
+    return { x: n.x + (other.x - n.x) * t, z: n.z + (other.z - n.z) * t };
+  };
+  for (const e of net.edges) {
+    if (e.dead) continue;
+    const A = net.nodes[e.a], B = net.nodes[e.b];
+    const a = trim(A, B), b = trim(B, A);
+    if (e.kind !== 'stand') quad(conc, a, b, 23, 0.08);
+    quad(yel, a, b, 0.45, 0.15);
+    // 유도로 등 (파랑, 가장자리) — 60m 간격
+    if (e.kind !== 'stand' && e.kind !== 'apron') {
+      const L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.floor(L / 60);
+      const nx = -(b.z - a.z) / L * 12.5, nz = (b.x - a.x) / L * 12.5;
+      for (let i = 1; i < n; i++) {
+        const t = i / n, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        blue.push(x + nx, elev + 0.5, z + nz, x - nx, elev + 0.5, z - nz);
+      }
+    }
+  }
+  // 교차점 모서리를 둥글게
+  for (const n of net.nodes) {
+    if (n.kind === 'rwy' || n.kind === 'stand') continue;
+    if (net.adj.get(n.id).length >= 2) disc(conc, n, 15, 0.075);
+  }
+  // 정지 위치 표지 (노란 실선 2 + 점선 2 대신 굵은 띠 2개) · 정지선 등(빨강)
+  for (const h of net.holds) {
+    const R = net.nodes[h.toward];
+    const dx = R.x - h.x, dz = R.z - h.z, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
+    for (const off of [-1.2, 1.2]) {
+      const c = { x: h.x + ux * off, z: h.z + uz * off };
+      quad(yel, { x: c.x - uz * 11.5, z: c.z + ux * 11.5 }, { x: c.x + uz * 11.5, z: c.z - ux * 11.5 }, 0.6, 0.16);
+    }
+    for (let k = -2; k <= 2; k++) red.push(h.x - ux * 3 - uz * k * 4.5, elev + 0.45, h.z - uz * 3 + ux * k * 4.5);
+  }
+  const mesh = (arr, color, factor) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: factor, polygonOffsetUnits: factor * 2 }));
+    m.receiveShadow = quality !== 'low';
+    return m;
+  };
+  g.add(mesh(conc, 0x8e8e8a, -1));
+  g.add(mesh(yel, 0xe8c020, -2));
+  const pts = (arr, color, size) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    return new THREE.Points(geo, new THREE.PointsMaterial({ color, size, sizeAttenuation: false, fog: false }));
+  };
+  g.add(pts(blue, 0x3060ff, 1.6));
+  // 정지선 등: 항상 켜 둔 고정 표시 (경로상 활성 정지선은 지상 활주 안내에서 따로 그림)
+  const stop = pts(red, 0x801010, 1.4);
+  g.add(stop);
+  return g;
 }

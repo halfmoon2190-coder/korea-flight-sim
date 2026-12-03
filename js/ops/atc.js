@@ -26,11 +26,51 @@ export class ATC {
     this.step = { takeoff: false, dep: false, climb: false, center: false, descent: false, app: false, twr: false, land: false, vacate: false };
     this.assigned = null; this.devT = 0; this.queue = []; this.t = 0;
     this.takeoffCleared = false; this.landCleared = false;
+    this.groundMode = ctx.start === 'gate';        // 게이트 출발: 이륙 허가는 정지선에서
     if (ctx.start === 'cruise') { this.step.takeoff = this.step.dep = this.step.climb = true; this.assigned = ctx.cruiseFt; }
     if (ctx.start === 'app12' || ctx.start === 'final12' || ctx.start === 'circuit' || ctx.start === 'free') {
       Object.assign(this.step, { takeoff: true, dep: true, climb: true, center: true, descent: true });
     }
     if (ctx.start === 'final4') Object.assign(this.step, { takeoff: true, dep: true, climb: true, center: true, descent: true, app: true });
+  }
+
+  /** 지상 관제 (지상 활주 모듈에서 호출). 관제가 켜져 있으면 허가를 내리고 true */
+  ground(kind, d = {}) {
+    if (!this.c || !this.enabled) return false;
+    const c = this.c, D = FACIL[c.dep] || FACIL.TRNG, A = FACIL[c.dest] || FACIL.TRNG, cs = c.cs;
+    const F = d.arr ? A : D;
+    const via = (d.route || []).join(', ');
+    // 횡단 활주로 이름: 사용 중인 활주로와 같은 방향 쪽 번호로 부름
+    const rwyNm = (r) => {
+      const ref = parseInt(d.arr ? c.destRwy : c.depRwy, 10) || 0;
+      const n1 = parseInt(r.le, 10), n2 = parseInt(r.he, 10);
+      const diff = (n) => Math.abs((((n - ref) % 36) + 54) % 36 - 18);
+      return diff(n1) <= diff(n2) ? r.le : r.he;
+    };
+    switch (kind) {
+      case 'pushback':
+        this.msg(`${D.ko} 지상관제 ${D.gnd}`, `${cs}, ${D.name} Ground, pushback and start-up approved.`, '푸시백과 엔진 시동을 승인합니다.', `Pushback and start-up approved, ${cs}.`, 1);
+        return true;
+      case 'taxi':
+        this.msg(`${D.ko} 지상관제`, `${cs}, taxi to holding point runway ${rwySay(c.depRwy)}${via ? ' via ' + via : ''}.`,
+          `${via ? via.replace(/, /g, ' → ') + ' 경유, ' : ''}활주로 ${c.depRwy} 정지 위치까지 지상 활주하세요.`, `Taxi to holding point runway ${rwySay(c.depRwy)}, ${cs}.`, 1);
+        return true;
+      case 'cross': {
+        const nm = rwyNm(d.rwy);
+        this.msg(`${F.ko} 타워 ${F.twr}`, `${cs}, cross runway ${rwySay(nm)}.`, `활주로 ${nm} 횡단을 허가합니다.`, `Crossing runway ${rwySay(nm)}, ${cs}.`, 1);
+        return true;
+      }
+      case 'takeoff':
+        this.step.takeoff = true; this.takeoffCleared = true; this.groundMode = false;
+        this.msg(`${D.ko} 타워 ${D.twr}`, `${cs}, ${D.name} Tower, wind ${c.wxEn(c.dep)}, runway ${rwySay(c.depRwy)}, cleared for takeoff.`,
+          `${c.wxText(c.dep)}, 활주로 ${c.depRwy}에 진입해 이륙을 허가합니다.`, `Cleared for takeoff runway ${rwySay(c.depRwy)}, ${cs}.`, 1);
+        return true;
+      case 'taxiIn':
+        this.msg(`${A.ko} 지상관제 ${A.gnd}`, `${cs}, ${A.name} Ground, taxi to stand ${d.stand.name}${via ? ' via ' + via : ''}.`,
+          `${via ? via.replace(/, /g, ' → ') + ' 경유, ' : ''}${d.stand.name}번 주기장으로 지상 활주하세요.`, `Taxi to stand ${d.stand.name}, ${cs}.`, 2);
+        return true;
+    }
+    return false;
   }
 
   msg(from, en, ko, readEn = null, delay = 0) { this.queue.push({ at: this.t + delay, from, en, ko, readEn }); }
@@ -41,7 +81,7 @@ export class ATC {
     const c = this.c, D = FACIL[c.dep] || FACIL.TRNG, A = FACIL[c.dest] || FACIL.TRNG, cs = c.cs;
     const s = this.step;
     // 이륙 허가
-    if (!s.takeoff && ac.wow && this.t > 3) {
+    if (!s.takeoff && ac.wow && this.t > 3 && !this.groundMode) {
       s.takeoff = true; this.takeoffCleared = true;
       this.msg(`${D.ko} 타워 ${D.twr}`, `${cs}, ${D.name} Tower, wind ${c.wxEn(c.dep)}, runway ${rwySay(c.depRwy)}, cleared for takeoff.`,
         `${c.wxText(c.dep)}, 활주로 ${c.depRwy} 이륙을 허가합니다.`, `Cleared for takeoff runway ${rwySay(c.depRwy)}, ${cs}.`);
