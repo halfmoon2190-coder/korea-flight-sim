@@ -31,7 +31,7 @@
 
   <div class="card">
     <b>1단계 — 데이터 받기</b>
-    <p class="muted" style="margin:4px 0 10px">버튼을 누르면 인천 · 김해 · 제주 데이터를 차례로 받아 다운로드 폴더에 파일 3개로 저장합니다 (공항마다 10초~1분).
+    <p class="muted" style="margin:4px 0 10px">버튼을 누르면 인천 · 김해 · 제주 데이터를 차례로 받아 다운로드 폴더에 파일 3개로 저장합니다 (공항마다 10초~몇 분 · 서버가 붐비면 자동으로 다른 서버로 넘어갑니다).
       Chrome이 "여러 파일 다운로드"를 물으면 <b>허용</b>을 누르세요.</p>
     <button id="go">데이터 받기</button>
     <table>
@@ -77,14 +77,21 @@ ${useArea ? `area["aeroway"="aerodrome"]["icao"="${a.icao}"]->.a;` : ''}
 out body; >; out skel qt;`;
 }
 
+let status = () => {};
 async function fetchOverpass(q) {
   let last;
   for (const url of SERVERS) {
+    const host = new URL(url).host, ctl = new AbortController(), t0 = Date.now();
+    const tick = setInterval(() => status(`받는 중… ${Math.round((Date.now() - t0) / 1000)}초 (${host})`), 1000);
+    const timer = setTimeout(() => ctl.abort(), 150000);          // 2분 30초 넘으면 다음 서버
     try {
-      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }) });
-      if (!r.ok) { last = new Error(`${new URL(url).host}: HTTP ${r.status}`); continue; }
-      return await r.json();
-    } catch (e) { last = e; }
+      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: ctl.signal });
+      if (!r.ok) { last = new Error(`${host}: HTTP ${r.status}`); continue; }
+      const d = await r.json();
+      if (d.remark && /runtime error|timeout/i.test(d.remark) && !(d.elements || []).length) { last = new Error(`${host}: ${d.remark}`); continue; }
+      return d;
+    } catch (e) { last = e.name === 'AbortError' ? new Error(`${host}: 응답 지연`) : e; }
+    finally { clearInterval(tick); clearTimeout(timer); }
   }
   throw last;
 }
@@ -119,9 +126,11 @@ const results = {};
 async function one(a) {
   const tr = cell[a.icao], st = tr.querySelector('.st');
   st.textContent = '받는 중…'; st.className = 'st';
+  status = (txt) => { st.textContent = txt; };
   try {
     let d = await fetchOverpass(query(a, true));
-    if (count(d).twy < 5) { st.textContent = '범위를 넓혀 다시 받는 중…'; d = await fetchOverpass(query(a, false)); }
+    if (count(d).twy < 5) { status = (txt) => { st.textContent = '범위를 넓혀 ' + txt; }; d = await fetchOverpass(query(a, false)); }
+    status = () => {};
     d.icao = a.icao; d.fetched = new Date().toISOString().slice(0, 10);
     const c = count(d);
     tr.querySelector('.t').textContent = c.twy; tr.querySelector('.b').textContent = c.bld; tr.querySelector('.s').textContent = c.std;
