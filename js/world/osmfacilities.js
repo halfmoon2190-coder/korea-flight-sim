@@ -1,10 +1,12 @@
 // OSM 공항 시설 렌더링: 계류장 포장 · 건물(높이 반영 돌출) · 탑승교 · 관제탑
 // 데이터: © OpenStreetMap contributors (ODbL)
 import * as THREE from '../../vendor/three.module.min.js';
-import { facade, bridgeTexture, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
+import { facade, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
 import { buildSigns, buildShadows, planFlood, buildMasts } from './airportdetail.js';
 import { mulberry } from './world.js';
 import { pointInRing } from './osmnet.js';
+import { missingTerminals } from './gates.js';
+import { buildJetBridges } from './jetbridges.js';
 
 const V2 = (p) => new THREE.Vector2(p.x, p.z);
 
@@ -142,48 +144,8 @@ export function buildOsmFacilities(ap, quality) {
   let shadow = null;
   if (fine) { shadow = buildShadows(ap, blds, quality); if (shadow) g.add(shadow.mesh); }
 
-  // ── 탑승교: OSM 탑승교가 없으면 주기장마다 터미널 벽 → 앞문(기준점 앞 12m, 왼쪽 3.5m) ──
-  const jb = [];
-  const seg = (a, b, w, y0, h) => jb.push({ a, b, w, y0, h });
-  const stands = ap.net?.stands || [];
-  const hasOsmJb = og.jetBridges.length > 0;
-  if (hasOsmJb) {
-    for (const l of og.jetBridges) {
-      for (let i = 1; i < l.length; i++) seg(l[i - 1], l[i], 3.6, 4, 3.4);
-      // 끝에서 6m 안쪽 받침 다리
-      const a = l[l.length - 2], b = l[l.length - 1], L = Math.hypot(b.x - a.x, b.z - a.z);
-      if (L > 9) { const t = 1 - 6 / L, p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }, ux = (b.x - a.x) / L * 0.4, uz = (b.z - a.z) / L * 0.4; seg({ x: p.x - ux, z: p.z - uz }, { x: p.x + ux, z: p.z + uz }, 3, 0, 4); }
-    }
-  }
-  for (const s of stands) {
-    if (!s.faceQ || s.termDist > 70) continue;
-    const h = s.hdg * Math.PI / 180, f = { x: Math.sin(h), z: -Math.cos(h) }, left = { x: f.z, z: -f.x };
-    const door = { x: s.x + f.x * 12 + left.x * 3.5, z: s.z + f.z * 12 + left.z * 3.5 };
-    if (hasOsmJb && og.jetBridges.some(l => l.some(p => Math.hypot(p.x - door.x, p.z - door.z) < 25))) continue;
-    const L = Math.hypot(door.x - s.faceQ.x, door.z - s.faceQ.z);
-    if (L < 6 || L > 60) continue;
-    seg(s.faceQ, door, 3.6, 4, 3.4);
-    // 회전부(로툰다) 기둥
-    seg({ x: door.x - f.x * 1.5, z: door.z - f.z * 1.5 }, { x: door.x + f.x * 1.5, z: door.z + f.z * 1.5 }, 2.2, 0, 4);
-  }
-  if (jb.length) {
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    { const u = box.attributes.uv, n = box.attributes.normal; for (let i = 0; i < u.count; i++) if (Math.abs(n.getY(i)) > 0.5) u.setXY(i, 0.03, 0.02); }   // 지붕 · 바닥은 단색
-    const jbMat = new THREE.MeshLambertMaterial({ map: bridgeTexture(), emissive: 0xffe0b0, emissiveMap: bridgeTexture(), emissiveIntensity: 0 });
-    const inst = new THREE.InstancedMesh(box, jbMat, jb.length);
-    levels.push((k) => { jbMat.emissiveIntensity = k * 0.3; });
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    jb.forEach((s, i) => {
-      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz);
-      q.setFromAxisAngle(up, -Math.atan2(dz, dx));
-      sc.set(L, s.h, s.w);
-      p.set((s.a.x + s.b.x) / 2, elev + s.y0 + s.h / 2, (s.a.z + s.b.z) / 2);
-      m.compose(p, q, sc);
-      inst.setMatrixAt(i, m);
-    });
-    inst.castShadow = quality !== 'low';
-    g.add(inst);
-  }
+  // ── 탑승교 (gates.js 계획대로 붙고 물러남) ──
+  if (ap.bridges?.length) { const jb = buildJetBridges(ap, quality); g.add(jb.mesh); levels.push(jb.setLevel); ap.jetBridges = jb; }
 
   // ── 관제탑 (OSM 건물로 이미 그렸으면 상단 관제실만) ──
   const tw = ap.geo.tower, twH = ap.geo.towerH || 60;
@@ -203,27 +165,4 @@ export function buildOsmFacilities(ap, quality) {
   g.userData.setLight = ({ level, sun, shadow: st }) => { for (const f of levels) f(level); shadow?.set(sun, st); };
   g.userData.flood = flood;
   return g;
-}
-
-/** 탑승교 뿌리 근처에 건물 자료가 없으면(예: 김해) 탑승교 뿌리 뒤로 근사 터미널 상자를 세움 */
-function missingTerminals(ap) {
-  const og = ap.geo.osmGeo, stands = (ap.net?.stands || []).filter(s => s.faceQ && !s.remote);
-  const near = (p) => og.buildings.some(b => b.size > 30 && b.rings[0].outer.some((q, i, o) => {
-    if (!i) return false;
-    const a = o[i - 1], dx = q.x - a.x, dz = q.z - a.z, L2 = dx * dx + dz * dz || 1;
-    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2));
-    return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t) < 35;
-  }));
-  const lack = stands.filter(s => !near(s.faceQ));
-  if (lack.length < 2) return [];
-  // 주기장마다 탑승교 뿌리 뒤로 블록 하나 (겹쳐서 실제 배치의 곡선 · 꺾임을 따라감)
-  const out = [];
-  for (const s of lack) {
-    const h = s.hdg * Math.PI / 180, fx = Math.sin(h), fz = -Math.cos(h), ax = -fz, az = fx, q = s.faceQ;
-    const P = (a, d) => ({ x: q.x + ax * a + fx * d, z: q.z + az * a + fz * d });
-    const ring = [P(-36, 1), P(36, 1), P(36, 62), P(-36, 62)];
-    ring.push(ring[0]);
-    out.push({ kind: 'terminal', name: '(근사) 여객터미널', h: 18, minH: 0, rings: [{ outer: ring, holes: [] }], center: P(0, 31), size: 72 });
-  }
-  return out;
 }

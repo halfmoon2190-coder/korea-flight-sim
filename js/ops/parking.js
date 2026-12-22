@@ -33,12 +33,13 @@ export function strip(a, b, w, e = 0) {
   return { cx: (a.x + b.x) / 2, cz: (a.z + b.z) / 2, f: { x: dx / L, z: dz / L }, hl: L / 2 + e, hw: w };
 }
 
+const path = (pts) => pts.slice(1).map((q, i) => strip(pts[i], q, 1.6));
 /** 바뀌지 않는 장애물 (유도로 띠 · 건물 벽 · 탑승교 · 투광등 기둥) — 공항마다 한 번만 */
 function fixed(ap, masts) {
   const net = ap.net, og = ap.geo.osmGeo, lanes = [], walls = [], bridges = [];
   for (const e of net.edges) if (!e.dead && e.kind !== 'stand') lanes.push(strip(net.nodes[e.a], net.nodes[e.b], SPAN + 3));
-  for (const b of og?.buildings || []) if (!((b.minH || 0) > 6)) for (const rg of b.rings) for (let i = 1; i < rg.outer.length; i++) walls.push(strip(rg.outer[i - 1], rg.outer[i], 0.5));
-  for (const l of og?.jetBridges || []) for (let i = 1; i < l.length; i++) bridges.push(strip(l[i - 1], l[i], 1.8));
+  for (const b of [...(og?.buildings || []), ...(ap.geo._missTerm || [])]) if (!((b.minH || 0) > 6)) for (const rg of b.rings) for (let i = 1; i < rg.outer.length; i++) walls.push(strip(rg.outer[i - 1], rg.outer[i], 0.5));
+  for (const b of ap.bridges || []) bridges.push(...path(b.fixed), ...(b.rest ? path(b.rest) : []));
   for (const m of masts) walls.push({ cx: m.x, cz: m.z, f: { x: 1, z: 0 }, hl: 1, hw: 1 });
   return { lanes, walls, bridges };
 }
@@ -50,7 +51,7 @@ export function leadIn(net, s) {
 
 /**
  * opt: { seed, density 0~1, max 최대 대수, keep [반드시 비울 주기장], masts }
- * 결과: { planes: [{ x, z, hdg, k, stand }], free: [비어 있는 도착 후보 주기장] }
+ * 결과: { planes: [{ x, z, hdg, k, stand, dock: 탑승교가 붙는지 }], free: [비어 있는 도착 후보 주기장] }
  */
 export function planParking(ap, { seed = 1, density = 0.6, max = 70, keep = [], masts = [] } = {}) {
   const net = ap.net, rnd = rng(seed), stands = net.stands.map(s => ({ s, r: rnd() })).sort((a, b) => a.r - b.r).map(o => o.s);
@@ -59,7 +60,7 @@ export function planParking(ap, { seed = 1, density = 0.6, max = 70, keep = [], 
   // 도착 후보를 비워 둠 (큰 공항 15%, 작은 공항은 최소 4곳)
   const free = [...keep], nFree = Math.max(4, Math.min(16, Math.ceil(stands.length * 0.15))) + keep.length;
   for (const s of stands) { if (free.length >= nFree) break; if (!free.includes(s)) free.push(s); }
-  const clear = free.flatMap(s => leadIn(net, s));
+  const clear = free.flatMap(s => [...leadIn(net, s), ...(s.bridge ? path(s.bridge.dock(1)) : [])]);
   const target = Math.min(max, Math.round(stands.length * density));
   for (const s of stands) {
     if (planes.length >= target) break;
@@ -68,9 +69,11 @@ export function planParking(ap, { seed = 1, density = 0.6, max = 70, keep = [], 
     for (const k of rnd() < 0.3 ? [1.5, 1] : [1]) {            // 일부는 큰 기체, 자리가 좁으면 보통 크기
       const p = { x: s.x - f.x * NOSE * (k - 1), z: s.z - f.z * NOSE * (k - 1), hdg: s.hdg, k, stand: s };
       const A = footprint(p, s.hdg, k, 0), B = footprint(p, s.hdg, k, 2);
-      if (hits(A, fx.lanes) || hits(A, fx.walls) || hits(A.slice(1), fx.bridges) || hits(A, clear) || prints.some(q => hits(B, q))) continue;
+      if (hits(A, fx.lanes) || hits(A, fx.walls) || hits(A, fx.bridges) || hits(A, clear) || prints.some(q => hits(B, q))) continue;
       planes.push(p); prints.push(A); break;
     }
   }
+  // 탑승교: 옆 비행기 · 비워 둔 길과 겹치지 않을 때만 붙임
+  planes.forEach((p, i) => { const D = p.stand.bridge?.dock(p.k); p.dock = !!D && !hits(path(D), clear) && !prints.some((q, j) => j !== i && hits(path(D), q)); });
   return { planes, free };
 }

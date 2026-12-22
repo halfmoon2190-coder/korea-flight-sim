@@ -46,6 +46,11 @@
   - `net.freeStands`가 있으면 `setupArrival`이 그중에서만 게이트 배정. 접촉 시 감점 `parkedHit`
   - `osmnet.js`: 날개가 탑승교와 겹치는 주기장은 정지 위치를 최대 24m 뒤로 (OSM 위치가 앞바퀴 기준인 경우)
   - 프레임 시간은 소프트웨어 렌더링 기준 1차 대비 약 4~8% 증가, 삼각형 최대 +20%. 사용자 PC에서 55fps 이상 확인(2026-12)
+- 탑승교 · 벽 통과 수정(2026-12, 사용자 지적: 푸시백 때 조종석이 벽을 통과하는 느낌):
+  - 원인: 고정된 탑승교가 기수 · 조종석을 가로질렀고(동체는 겹침 검사에서 빠져 있었음), 김해 근사 터미널이 게이트 자리를 침범
+  - `js/world/gates.js`(그래픽 없음): `planGates(ap)` → `ap.bridges`, `stand.bridge`. 붙은 자세 `dock(k)`와 물러난 자세 `rest`, 드나드는 자리 `sweep()`, `missingTerminals()`(조종석 둘레 11m 비움), `wallSegs()`
+  - `js/world/jetbridges.js`: InstancedMesh 1개. 내 게이트는 `korea.updateBridges()`가 푸시백 요청 때 6초간 물리고 주기 완료 때 붙임(`pushWait` 7초). 주기된 비행기는 `plane.dock`일 때만 붙음
+  - 조종석 시점 near 0.3m. taxitest '게이트 여유' 항목이 모든 게이트 · 푸시백 양방향을 검사
 - 3D 조종석 개편(2026-12): 이미지 파일 없이 코드로 생성, 처음 켤 때 `cockpit.build()` 한 번
   - `js/view/cockpit.js`(모양 · 화면 · 레버 · 조명), `cockpittex.js`(패널 그림 atlas 2048 + 밤 글자 발광 atlas, 단위 mm), `mesher.js`(색 합친 메시, traffic.js와 공용)
   - 별도 장면 `cockpit.scene`/`cockpit.cam`. main.js `renderView()`: 바깥 풍경은 `windowRect()`(창문 6장을 시야로 자른 범위)만 scissor로 그린 뒤 `clearDepth` 후 조종석. 2D 모드도 불투명 계기판 아래쪽은 그리지 않음

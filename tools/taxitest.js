@@ -10,7 +10,8 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const USE_OSM = !process.argv.includes('--approx');   // --approx: OSM 없이 근사 배치로 검증
 import { Taxi } from '../js/ops/taxi.js';
-import { planParking, footprint, hits } from '../js/ops/parking.js';
+import { planParking, footprint, hits, strip } from '../js/ops/parking.js';
+import { strips, sweep, wallSegs } from '../js/world/gates.js';
 
 const DT = 1 / 120;
 let failures = 0;
@@ -36,6 +37,20 @@ export function prepare(a) {
 
 let parked = [], touched = 0;          // 주기된 비행기 외곽 · 내 기체와 닿은 횟수
 const setParked = (ap, seed, keep) => { const p = planParking(ap, { seed, density: 1, max: 100, keep }); ap.net.freeStands = p.free; parked = p.planes.map(q => footprint(q, q.hdg, q.k)); touched = 0; return p; };
+
+/** 게이트: 드나드는 동안 건물 벽 · 탑승교를 뚫지 않는지 (모든 게이트, 푸시백 양방향) */
+function gateClearance(icao) {
+  const ap = prepare(AIRPORTS.find(a => a.icao === icao)), W = wallSegs(ap).map(([a, b]) => strip(a, b, 0.3)), rest = ap.bridges.flatMap(b => [...strips(b.fixed), ...(b.rest ? strips(b.rest) : [])]);
+  const bad = { wall: new Set(), bridge: new Set(), move: new Set() }; let n = 0;
+  for (const s of ap.net.stands) {
+    for (const p of sweep(ap.net, s, 40)) { n++; const F = footprint(p, p.hdg); if (hits(F, W)) bad.wall.add(s.name); if (hits(F, rest)) bad.bridge.add(s.name); }
+    if (s.bridge) { const F = footprint(s, s.hdg), D = s.bridge.dock(1), Q = s.bridge.rest; for (let i = 0; i <= 20; i++) if (hits(F, strips(D.map((d, j) => ({ x: d.x + (Q[j].x - d.x) * i / 20, z: d.z + (Q[j].z - d.z) * i / 20 }))))) bad.move.add(s.name); }
+  }
+  const show = (q) => q.size ? [...q].join(' ') : '없음';
+  check(`${icao} 게이트 출입 · 푸시백 중 건물 벽 통과 없음`, !bad.wall.size, `${ap.net.stands.length}곳 · 자세 ${n}개, 겹침 ${show(bad.wall)}`);
+  check('  물러난 탑승교와 닿지 않음', !bad.bridge.size, show(bad.bridge));
+  check('  탑승교가 붙고 떨어지는 동안 기수를 가로지르지 않음', !bad.move.size, `탑승교 게이트 ${ap.net.stands.filter(s => s.bridge).length}곳, 겹침 ${show(bad.move)}`);
+}
 
 function sim(ac, taxi, seconds, done) {
   let maxXte = 0, maxGs = 0;
@@ -156,6 +171,8 @@ for (const a of AIRPORTS) {
   }
   check(`${a.icao}: 서로 · 빈 게이트와 겹치지 않음 (20가지 배치)`, !bad && !few, `${Math.min(...n)}~${Math.max(...n)}대`);
 }
+
+if (USE_OSM) { console.log('\n=== 게이트 여유 (벽 · 탑승교) ==='); for (const a of AIRPORTS) gateClearance(a.icao); }
 
 console.log('\n=== 출발 지상 활주 ===');
 departure('RKSI', '33L', 3, true);

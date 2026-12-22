@@ -67,7 +67,7 @@ export class CameraRig {
     this.chasePos = null;
     this.cam.fov = id === 'cockpit' ? (this.panel3d ? LOOKS[0].fov : 62) : 55;
     if (id === 'cockpit' && this.panel3d) { this.lookIdx = 0; this.look = { yaw: LOOKS[0].yaw, pitch: LOOKS[0].pitch }; }
-    this.cam.near = 1.0;
+    this.cam.near = id === 'cockpit' ? 0.3 : 1.0;      // 옆문에 붙은 탑승교가 잘려 보이지 않게
     this.cam.updateProjectionMatrix();
   }
 

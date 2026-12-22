@@ -646,6 +646,7 @@ function frame(now) {
     if (running && !modalOpen && !cpHinted && !$('toast').classList.contains('on')) { cpHinted = true; toast('3D 조종석: 버튼 · 노브 · 레버에 마우스를 올리면 조작법이 보입니다', 4500); }
   }
   cpCtl.update(dt);
+  if (korea && world === korea) korea.updateBridges(frozen ? 0 : dt * timeScale, taxi);
   renderView(use3d);
 
   const guide = computeGuide();

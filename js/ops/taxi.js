@@ -110,7 +110,7 @@ export class Taxi {
   requestPushback() {
     if (!this.active || this.stage !== 'gate') return false;
     const approved = this.hooks.atc?.('pushback', { stand: this.stand }) ?? false;
-    this.stage = 'pushWait'; this.waitT = approved ? 4 : 1;
+    this.stage = 'pushWait'; this.waitT = Math.max(approved ? 4 : 1, this.stand.bridge ? 7 : 0);     // 탑승교가 물러날 때까지 기다림
     return true;
   }
 
@@ -327,7 +327,7 @@ export class Taxi {
     const remain = Math.max(0, (this.mode === 'out' ? this.lineupS : this.standS) - this.s);
     const km = (m) => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm';
     if (st === 'gate') lines.push(`<b>게이트 ${this.stand.name}</b> · 푸시백 대기`, 'E 키(또는 아래 버튼): 푸시백 요청');
-    else if (st === 'pushWait') lines.push('푸시백 승인 대기…');
+    else if (st === 'pushWait') lines.push(this.stand.bridge ? '탑승교 분리 · 푸시백 준비 중…' : '푸시백 승인 대기…');
     else if (st === 'push') lines.push('<b>푸시백 중</b> — 토잉카가 기체를 밀고 있습니다');
     else if (st === 'pushed') lines.push('<b>푸시백 완료</b>', this.taxiCleared ? 'N: 주기 브레이크 해제 → W: 추력 살짝 (자동 활주: J)' : '지상 활주 허가 대기');
     else {

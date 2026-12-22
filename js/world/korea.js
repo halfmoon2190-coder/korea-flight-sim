@@ -102,7 +102,12 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     /** 시간대 조명: level 0(낮)~1(밤) 공항 불빛, sun 해 방향, shadow 건물 그림자 진하기 */
     setLight(o) { lightLevel = o.level; for (const f of facs) f.traverse(x => x.userData.setLight?.(o)); },
     /** 주기된 비행기 · 차량 배치 (비행 시작마다). keep: { ICAO: [비워 둘 주기장] } */
-    planTraffic(seed, density, keep = {}) { airports.forEach((ap, i) => ap.traffic?.setPlan({ seed: seed + i * 977, density, keep: keep[ap.icao] || [] })); },
+    planTraffic(seed, density, keep = {}) { airports.forEach((ap, i) => ap.traffic?.setPlan({ seed: seed + i * 977, density, keep: keep[ap.icao] || [] })); for (const ap of airports) ap.jetBridges?.setPlan(ap.traffic?.plan?.planes || [], keep[ap.icao]?.[0]); },
+    /** 내 게이트 탑승교: 게이트 대기 · 주기 완료면 붙고, 푸시백 요청부터 물러남 */
+    updateBridges(dt, taxi) {
+      const s = taxi.stand, mine = s && (taxi.stage === 'gate' || taxi.stage === 'parked');
+      for (const ap of airports) { if (s && ap === taxi.ap) ap.jetBridges?.setMine(s, mine); ap.jetBridges?.update(dt); }
+    },
     touchingParked: (pos, hdg) => airports.some(ap => ap.traffic?.touching(pos, hdg)),
     update(camPos, acPos, dt = 0) {
       tr.update(camPos);

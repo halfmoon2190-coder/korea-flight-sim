@@ -2,6 +2,7 @@
 // 데이터: © OpenStreetMap contributors (ODbL) — data/osm/<ICAO>.json (tools/build_osm.py로 생성)
 // 순수 계산 모듈 (three.js 없음) — 브라우저와 Node 테스트에서 함께 사용
 import { footprint, hits, strip } from '../ops/parking.js';
+import { planGates } from './gates.js';
 import { toWorld } from '../geo/proj.js';
 import { TaxiNet, hdgOf } from './taxinet.js';
 
@@ -397,6 +398,7 @@ export function attachOsm(ap, osm) {
   if (!net || net.stands.length < 3 || !net.rwyNodes.size) { ap.osm = keep.osm; ap.geo.osmGeo = keep.og; return false; }
   ap.net = net;
   ap.geo.terminals = [];
+  ap.geo._missTerm = null; planGates(ap);
   ap.geo.extraPads = osmPads(net, ap.geo.osmGeo);
   const t = ap.geo.osmGeo.tower;
   if (t) { ap.geo.tower.x = t.x; ap.geo.tower.z = t.z; ap.geo.tower.y = ap.geo.elev + t.h; ap.geo.towerH = t.h; }
