@@ -148,6 +148,18 @@ arrival('RKPC', '07');
 arrival('RKSI', '33L', true);
 arrival('RKPK', '36L', true);
 
+console.log('\n=== 착륙 활주 중 방향키 조향 ===');
+for (const kt of [100, 60, 45, 30]) {
+  const run = (lever) => {
+    const ac = new Aircraft(() => 0); ac.placeOnGround(0, 0, 0); ac.ctl.parking = false; ac.ctl.lever = lever; ac.vel.set(0, 0, -kt * KT);
+    for (let i = 0; i < 240; i++) { ac.ctl.roll = ac.ctl.gndSteer = Math.min(1, i / 60); ac.step(DT); }
+    return { d: wrap180(ac.heading), ok: !ac.crashed };
+  };
+  const r = run(0);
+  check(`${kt}kt에서 오른쪽 키 2초 → 오른쪽으로 완만하게 선회`, r.ok && r.d > 0.6 && r.d < 16, `${r.d.toFixed(1)}°`);
+  if (kt === 100) { const t = run(0.95); check('  이륙 추력에서는 앞바퀴 조향 추가 없음', Math.abs(t.d) < 0.5, `${t.d.toFixed(1)}°`); }
+}
+
 console.log(failures ? `\n❌ 실패 ${failures}건` : '\n✅ 모든 지상 활주 검증 통과');
 process.exit(failures ? 1 : 0);
 }

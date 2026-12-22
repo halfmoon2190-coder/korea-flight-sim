@@ -39,7 +39,7 @@
   - 시간대 연동: `korea.setLight({level, sun, shadow})` → 각 그룹 `userData.setLight`. 밤 기체 밝기 `korea.floodAt()` → `model.setFlood()`. 착륙등은 게이트에서 끔, 지상 저속은 약하게
   - 비용 주의: 로그 깊이 버퍼는 early-z가 없어 겹친 바닥 층을 모두 계산함 → 지형 · 포장 셰이더의 texture 읽기를 늘리지 말 것(잔디 1회, 포장 얼룩 1회). 소프트웨어 렌더링 기준 이전 대비 1.2~1.45배
   - 유도로 포장은 활주로 안쪽에서 잘라냄(`outside`/`inRwy`), 꺾인 곳은 삼각형으로 메움. 갓길 y 0.07, 바닥 글자 0.235, 그림자 0.26
-  - 2차 예정: 주기된 비행기 · 지상 차량 (사용자 PC에서 1차 fps 확인 후)
+  - 1차 적용 후 사용자 PC에서 프레임 괜찮음 확인(2026-12) → 2차 예정: 주기된 비행기 · 지상 차량
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22
@@ -76,6 +76,8 @@ node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
 ## 지상 활주 · 순항 빨리 감기 (2026-12 추가)
 - 시작 방식 `gate`: `setupGate()`가 출발 활주로까지 경로가 있는 게이트를 무작위 선택. 키 E 푸시백, J 자동 지상 활주.
 - 착륙 후 게이트까지(`store 'taxiIn'`, 기본 켬): 착륙 평가 후 45kt 이하에서 `taxi.setupArrival()`. 게이트에서 정지+주기 브레이크 → `monitor.t.stop` → 평가서.
+- 착륙 활주 조향: 45kt 이상에서는 틸러가 없어 방향키가 듣지 않던 문제 수정 → `ctl.gndSteer`(조종사 입력만, AP 명령 제외) × `rolloutSteerMax`(속도 제곱에 반비례). 추력이 CL 미만일 때만 적용(이륙 영향 없음).
+  멈춘 채 좌우 키를 누르면 `steerHint()`(main.js)가 움직이는 방법을 안내.
 - 지상 시간 가속: 자동 지상 활주 · 푸시백 중 ×4까지. 틸러 조향각은 속도에 따라 감소(`tillerMax`, aircraft.js).
 - 순항 자동 빨리 감기(`store 'cruiseFf'` 0/2/4, 기본 4; `'todLead'` 3/5/8분): AP + 순항고도 ±400ft에서 켜지고, T/D까지 남은 시간 ≤ lead면 ×1 + 강하 준비 알림.
 - 체크리스트 `before_start`(게이트 출발 전용), `clState.allowed`로 시작 방식별 체크리스트만 따라감. 평가서에 '지상 활주' 항목.

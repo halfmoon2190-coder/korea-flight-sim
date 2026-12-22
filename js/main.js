@@ -307,7 +307,7 @@ function closeModal(id) {
   if (id === 'settings' && running === false) return openModal('menu');
   if (id === 'help' && !running) return openModal('menu');
   modalOpen = MODALS.some(m => !$(m).hidden);
-  if (!modalOpen) audio.mute(paused);
+  if (!modalOpen) { audio.mute(paused); document.activeElement?.blur?.(); }     // 메뉴 입력칸에 초점이 남아 조종 키가 막히지 않게
 }
 
 /* ───────── 설정 화면 ───────── */
@@ -525,6 +525,19 @@ function updateWarnings() {
   }
 }
 
+/* 멈춘 채로 좌우 키를 누르면 움직이는 방법을 안내 (앞바퀴는 굴러가야 방향이 바뀜) */
+let steerT = 0, steerHintAt = -1e9;
+function steerHint(dt) {
+  const st = taxi.active ? taxi.stage : null;
+  if (!ac.wow || ac.gs > 0.5 * KT || Math.abs(input.roll) < 0.9 || st === 'push' || st === 'pushWait') { steerT = 0; return; }
+  steerT += dt;
+  if (steerT < 0.6 || performance.now() - steerHintAt < 10000) return;
+  steerHintAt = performance.now();
+  toast(st === 'gate' ? '게이트에 주기 중입니다 — E 키로 푸시백을 먼저 요청하세요'
+    : ac.ctl.parking ? '멈춰 있어 방향이 바뀌지 않습니다 — N(주기 브레이크 해제) → W로 추력을 살짝 올린 뒤 ← → 로 조향하세요'
+    : '멈춰 있어 방향이 바뀌지 않습니다 — W로 추력을 살짝 올려 움직이면서 ← → 로 조향하세요' + (taxi.active ? ' (자동 활주: J)' : ''), 6000);
+}
+
 /* ───────── 메인 루프 ───────── */
 const DT = 1 / 120;
 let acc = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, warnT = 0, spT = 0, fcuT = 0;
@@ -551,6 +564,7 @@ function frame(now) {
     if (n >= maxN) acc = 0;
     ac.hdgOffset = hdgOffsetAt();
   }
+  if (!frozen) steerHint(dt);
   processEvents();
   if (running && monitor && !frozen) updateTaxi(dt * timeScale);
   if (running && monitor && !frozen) {

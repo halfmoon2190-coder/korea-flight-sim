@@ -29,7 +29,7 @@ export class Aircraft {
     this.fuel = this.fuelInit;
     this.mass = AC.oew + this.payload + this.fuel;
     this.ctl = {
-      pitch: 0, roll: 0, rudder: 0,    // 조종간(당김 +, 오른쪽 +), 러더(오른쪽 +)
+      pitch: 0, roll: 0, gndSteer: 0, rudder: 0,    // 조종간(당김 +, 오른쪽 +), 러더(오른쪽 +)
       lever: 0,                         // 추력 레버 0(IDLE)~1(TOGA)
       rev: false, revAmt: 0,            // 역추력
       flapLever: 0, gearDown: true,
@@ -492,7 +492,11 @@ export class Aircraft {
     const gsKt = this.gs / KT;
     const tillerFade = clamp((45 - gsKt) / 25, 0, 1);
     const tiller = clamp(c.roll + c.rudder, -1, 1) * tillerFade;
-    this.steer = approach(this.steer, (c.rudder * 6 + tiller * tillerMax(gsKt)) * DEG, 40 * DEG, dt);
+    // 착륙 활주 중(추력 CL 미만)에는 빠른 속도에서도 조종사의 좌우 입력으로 완만하게 방향 조정 (이륙 활주에는 적용 안 함)
+    const roll = this.wow && c.lever < AC.detents.CL - 0.01 ? (c.gndSteer || 0) * rolloutSteerMax(gsKt) : 0;
+    const till = tiller * tillerMax(gsKt);
+    const hand = Math.abs(roll) > Math.abs(till) ? roll : till;
+    this.steer = approach(this.steer, (c.rudder * 6 + hand) * DEG, 40 * DEG, dt);
   }
 
   /* ───────── 파생 값 ───────── */
@@ -601,6 +605,12 @@ export class Aircraft {
       vls: (lever, is1F) => 1.23 * this.vs1g(lever, is1F, mass) * (lever === 0 ? 1.0 : 1),
     };
   }
+}
+
+/** 착륙 활주 중 좌우 입력의 최대 조향각(도): 옆 가속도가 일정하도록 속도 제곱에 반비례 (80kt 1.2 → 120kt 0.5 m/s²) */
+export function rolloutSteerMax(gsKt) {
+  const v = Math.max(gsKt, 20) * KT, a = 0.5 + 0.7 * clamp((120 - gsKt) / 40, 0, 1);
+  return a * 12.6 / (v * v) / DEG;
 }
 
 /** 틸러 최대 조향각(도): 저속 64°, 속도가 붙을수록 줄어듦 (지상 활주 중 과조향 방지) */

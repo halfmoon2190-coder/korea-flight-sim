@@ -171,6 +171,7 @@ export class Input {
     this.roll = digitalR ? ramp(this.roll, tr, 2.1 * s.rollSens, 5.0, dt) : tr;
     if (paused) return;            // 메뉴/일시정지 중에는 미리보기 값만 갱신
     c.pitch = this.pitch; c.roll = this.roll;
+    c.gndSteer = this.roll;        // 지상 조향은 자동비행 명령과 구분해 조종사 입력만 사용
 
     // ── 러더 ──
     let rd = 0;
