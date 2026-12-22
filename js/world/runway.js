@@ -1,5 +1,6 @@
 // 활주로 생성: 포장면, ICAO 표지, 등화(가장자리·중심선·시단·진입등), PAPI
 import * as THREE from '../../vendor/three.module.min.js';
+import { asphaltTexture, ASPHALT_M, rubberTexture, pavementMaterial } from './textures.js';
 
 /**
  * def = { id, x, z, hdg(진방위, 33방향 기준), length, width, names:[정방향, 역방향], elev }
@@ -25,11 +26,15 @@ export function buildRunway(def) {
 
   // ── 포장면 ──
   // 지면 위 평면 층은 깊이 비교 없이 정해진 순서로 그림 (낮은 각도에서 깜빡임 방지)
-  const asphalt = new THREE.MeshLambertMaterial({ map: asphaltTexture(), color: 0x9a9a9a, depthTest: !layered,
-    polygonOffset: !layered, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  const asphalt = pavementMaterial({ map: asphaltTexture(), color: 0xffffff, vertexColors: true, depthTest: !layered }, { macro: 0.45 });
   const ext = 60; // 양끝 여유 포장
   const sy = lift.surf;
-  const surf = quadGeo([[P(-ext, -W / 2 - 7.5, sy), P(L + ext, -W / 2 - 7.5, sy), P(L + ext, W / 2 + 7.5, sy), P(-ext, W / 2 + 7.5, sy)]], L / 40, 2);
+  // 갓길 · 본체 · 갓길 (갓길은 조금 더 밝은 회색)
+  const strips = [[-W / 2 - 7.5, -W / 2, 0.30], [-W / 2, W / 2, 0.17], [W / 2, W / 2 + 7.5, 0.30]];
+  const surf = quadGeo(strips.map(([a, b]) => [P(-ext, a, sy), P(L + ext, a, sy), P(L + ext, b, sy), P(-ext, b, sy)]));
+  { const u = [], cc = [];
+    for (const [a, b, k] of strips) { for (const [q, v] of [[-ext, a], [L + ext, a], [L + ext, b], [-ext, b]]) { u.push(q / ASPHALT_M, v / ASPHALT_M); cc.push(k, k, k * 1.01); } }
+    surf.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); surf.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); }
   const surfMesh = new THREE.Mesh(surf, asphalt);
   surfMesh.receiveShadow = true;
   surfMesh.renderOrder = -5;
@@ -66,6 +71,12 @@ export function buildRunway(def) {
   const paintMesh = new THREE.Mesh(quadGeo(quads), paint);
   paintMesh.renderOrder = -4; paintMesh.receiveShadow = true;
   group.add(paintMesh);
+
+  // 착륙 타이어 자국 (접지구역, 표지 위에 겹침)
+  const rub = quadGeo([false, true].map(f => [[120, -15], [1080, -15], [1080, 15], [120, 15]].map(([u, v]) => f ? P(L - u, -v, lift.paint + (layered ? 0 : 0.02)) : P(u, v, lift.paint + (layered ? 0 : 0.02)))));
+  const rubMesh = new THREE.Mesh(rub, new THREE.MeshLambertMaterial({ map: rubberTexture(), transparent: true, depthWrite: false, depthTest: !layered }));
+  rubMesh.renderOrder = layered ? -2 : 1;
+  group.add(rubMesh);
 
   // 활주로 번호
   for (const [k, name] of def.names.entries()) {
@@ -181,27 +192,6 @@ function quadGeo(quads, uRep = 1, vRep = 1) {
   const n = g.attributes.normal;
   if (n.getY(0) < 0) { g.setIndex(idx.map((_, i, a) => a[i - (i % 3) + [0, 2, 1][i % 3]])); g.computeVertexNormals(); }
   return g;
-}
-
-function asphaltTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const x = c.getContext('2d');
-  x.fillStyle = '#5a5a5a'; x.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 9000; i++) {
-    const g = 70 + Math.random() * 40 | 0;
-    x.fillStyle = `rgba(${g},${g},${g},0.35)`;
-    x.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
-  }
-  // 바퀴 자국(중앙부 어둡게)
-  const grd = x.createLinearGradient(0, 0, 0, 256);
-  grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(0.42, 'rgba(0,0,0,0.12)');
-  grd.addColorStop(0.5, 'rgba(0,0,0,0.18)'); grd.addColorStop(0.58, 'rgba(0,0,0,0.12)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
-  x.fillStyle = grd; x.fillRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
 }
 
 function designatorTexture(name) {

@@ -1,4 +1,5 @@
 // 한반도 지형: 높이맵 로딩 · 샘플링 · 공항 평탄화 · LOD 청크 메쉬 · 색상
+import { groundDetail, blot } from './textures.js';
 import * as THREE from '../../vendor/three.module.min.js';
 import { toWorld, toLatLon } from '../geo/proj.js';
 
@@ -180,6 +181,7 @@ export class TerrainRenderer {
     this.indexCache = new Map();
     const tex = detailTexture();
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
+    if (quality !== 'low') groundDetail(this.mat);
     this.radius = quality === 'low' ? 55000 : quality === 'medium' ? 75000 : 95000;
   }
 
@@ -329,6 +331,8 @@ function detailTexture() {
     x.fillStyle = `rgb(${g},${g},${g})`;
     x.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 3, 2 + Math.random() * 3);
   }
+  // 큰 얼룩 (풀이 짙고 옅은 곳)
+  for (let i = 0; i < 16; i++) blot(x, 256, Math.random() * 256, Math.random() * 256, 18 + Math.random() * 40, i % 2 ? '150,150,150' : '255,255,255', 0.22);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
   return t;

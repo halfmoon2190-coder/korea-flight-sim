@@ -71,6 +71,7 @@ export function createEnvironment(scene, quality) {
   return {
     sun, sky, hemi,
     get time() { return cond.time; },
+    sunDir,
     setConditions({ time, vis, overcast }) {
       if (time) cond.time = time;
       if (vis !== undefined) cond.vis = vis;

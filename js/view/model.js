@@ -151,8 +151,16 @@ export function buildAircraftModel(quality) {
 
   root.traverse(o => { if (o.isMesh) { o.castShadow = quality !== 'low'; } });
 
+  // 밤 계류장 투광등 빛 (0~1): 재질마다 자기 색으로 약하게 밝힘
+  const lam = new Set(); root.traverse(o => { if (o.isMesh && o.material.isMeshLambertMaterial) lam.add(o.material); });
+  let glow = -1;
   return {
     root,
+    setFlood(k) {
+      k = Math.round(k * 20) / 20;
+      if (k === glow) return; glow = k;
+      for (const m of lam) m.emissive.copy(m.color).multiplyScalar(k * 0.3);
+    },
     update(ac, time) {
       // 플랩: 0~40°
       const fdeg = [0, 10, 15, 20, 40];

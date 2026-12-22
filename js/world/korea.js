@@ -8,6 +8,7 @@ import { mulberry } from './world.js';
 import { TaxiNet, taxiPads } from './taxinet.js';
 import { attachOsm } from './osmnet.js';
 import { buildOsmFacilities } from './osmfacilities.js';
+import { asphaltTexture, ASPHALT_M, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
 
 /** 공항 정의 → 월드 좌표 기하 */
 function prepareAirport(ap) {
@@ -52,7 +53,8 @@ export async function createKoreaWorld(scene, quality, onProgress) {
   group.add(tr.group);
 
   // ── 공항 시설 ──
-  const runways = [];
+  const runways = [], facs = [];
+  let lightLevel = 0;
   for (const ap of airports) {
     ap.runwayObjs = [];
     for (const r of ap.geo.runways) {
@@ -64,7 +66,8 @@ export async function createKoreaWorld(scene, quality, onProgress) {
       group.add(rwy.group);
       runways.push(rwy); ap.runwayObjs.push(rwy);
     }
-    group.add(ap.geo.osmGeo ? buildOsmFacilitiesAll(ap, quality) : buildFacilities(ap, quality));
+    const fac = ap.geo.osmGeo ? buildOsmFacilitiesAll(ap, quality) : buildFacilities(ap, quality);
+    group.add(fac); facs.push(fac);
   }
   onProgress?.(0.8);
 
@@ -87,6 +90,15 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     },
     prime(camPos) { tr.prime(camPos); },
     setNight(on) { cities.lights.visible = on; },
+    /** 계류장 투광등 밝기 0~1 (가까운 주기장까지 거리) */
+    floodAt(p) {
+      if (!lightLevel) return 0;
+      let d = Infinity;
+      for (const ap of airports) { if (Math.abs(p.x - ap.geo.pos.x) > 8000 || Math.abs(p.z - ap.geo.pos.z) > 8000 || p.y - ap.geo.elev > 60) continue; for (const s of ap.net.stands) d = Math.min(d, Math.hypot(p.x - s.x, p.z - s.z)); }
+      return lightLevel * Math.max(0, Math.min(1, (150 - d) / 110));
+    },
+    /** 시간대 조명: level 0(낮)~1(밤) 공항 불빛, sun 해 방향, shadow 건물 그림자 진하기 */
+    setLight(o) { lightLevel = o.level; for (const f of facs) f.traverse(x => x.userData.setLight?.(o)); },
     update(camPos, acPos) {
       tr.update(camPos);
       for (const r of runways) {
@@ -155,7 +167,7 @@ function buildFacilities(ap, quality) {
 /* OSM 공항: 유도로(네트워크) + 계류장 · 건물 · 탑승교 · 관제탑 */
 function buildOsmFacilitiesAll(ap, quality) {
   const g = buildOsmFacilities(ap, quality);
-  g.add(buildTaxiways(ap, quality));
+  g.add(buildTaxiways(ap, quality, g.userData.flood));
   return g;
 }
 
@@ -209,10 +221,10 @@ function buildCities(terrain, quality) {
 }
 
 /* 유도로 포장 · 중심선 · 정지 위치 표지 · 유도로 등 (네트워크에서 생성) */
-function buildTaxiways(ap, quality) {
-  const net = ap.net, elev = ap.geo.elev;
+function buildTaxiways(ap, quality, flood = null) {
+  const net = ap.net, elev = ap.geo.elev, og = !!ap.geo.osmGeo;
   const g = new THREE.Group();
-  const conc = [], yel = [], red = [], blue = [];
+  const conc = [], yel = [], red = [], blue = [], shoulder = [], green = [], lane = [];
   const quad = (arr, a, b, w, y) => {
     const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz);
     if (L < 0.5) return;
@@ -232,11 +244,29 @@ function buildTaxiways(ap, quality) {
     const d = Math.hypot(other.x - n.x, other.z - n.z), t = (n.rwy.W / 2 - 1) / d;
     return { x: n.x + (other.x - n.x) * t, z: n.z + (other.z - n.z) * t };
   };
+  // 활주로 안쪽에는 유도로 포장을 그리지 않음 (표지를 덮지 않게): 구간 a→b에서 활주로 밖 부분만
+  const inRwy = (p) => ap.geo.runways.some(r => { const dx = p.x - r.A.x, dz = p.z - r.A.z, u = dx * r.dir.x + dz * r.dir.z; return Math.abs(-dx * r.dir.z + dz * r.dir.x) < r.W / 2 - 1 && u > -1 && u < r.L + 1; });
+  const outside = (a, b) => {
+    const ia = inRwy(a), ib = inRwy(b);
+    if (!ia && !ib) return [a, b];
+    if (ia && ib) return null;
+    let lo = 0, hi = 1;                    // lo = a쪽
+    for (let i = 0; i < 12; i++) { const t = (lo + hi) / 2; if (inRwy({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }) === ia) lo = t; else hi = t; }
+    const m = { x: a.x + (b.x - a.x) * lo, z: a.z + (b.z - a.z) * lo };
+    return ia ? [m, b] : [a, m];
+  };
+  let gAcc = 0;
   for (const e of net.edges) {
     if (e.dead) continue;
     const A = net.nodes[e.a], B = net.nodes[e.b];
     const a = trim(A, B), b = trim(B, A);
-    if (e.kind !== 'stand') quad(conc, a, b, e.width || 23, 0.14);
+    const o = e.kind === 'stand' ? null : outside(a, b);
+    if (o) quad(e.kind === 'apron' && og ? lane : conc, o[0], o[1], e.width || 23, 0.14);   // 계류장 통로는 콘크리트
+    if (o && (e.kind === 'twy' || e.kind === 'conn')) quad(shoulder, o[0], o[1], (e.width || 23) + 14, 0.07);     // 갓길 (계류장 · 활주로보다 아래)
+    if (e.kind !== 'stand') {              // 중심선 등 (초록, 밤에만) — 30m 간격
+      const L = Math.hypot(b.x - a.x, b.z - a.z); gAcc += L;
+      while (gAcc >= 30) { gAcc -= 30; const t = 1 - gAcc / L; green.push(a.x + (b.x - a.x) * t, elev + 0.3, a.z + (b.z - a.z) * t); }
+    }
     quad(yel, a, b, 0.45, 0.22);
     // 유도로 등 (파랑, 가장자리) — 60m 간격
     if (e.kind !== 'stand' && e.kind !== 'apron') {
@@ -250,16 +280,22 @@ function buildTaxiways(ap, quality) {
   }
   // 교차점 모서리를 둥글게
   for (const n of net.nodes) {
-    if (n.kind === 'rwy' || n.kind === 'stand') continue;
+    if (n.kind === 'rwy' || n.kind === 'stand' || inRwy(n)) continue;
     const es = net.adj.get(n.id).filter(e => e.kind !== 'stand');
     if (es.length < 2) continue;
-    if (es.length === 2) {          // 곧게 이어지는 곳은 원판 생략 (꺾인 곳만 이음매 메움)
+    if (es.length === 2) {          // 꺾인 곳의 바깥쪽 틈만 삼각형으로 메움
       const [p, q] = es.map(e => net.other(e, n.id));
-      const ax = n.x - p.x, az = n.z - p.z, bx = q.x - n.x, bz = q.z - n.z;
-      const c = (ax * bx + az * bz) / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1);
-      if (c > 0.985) continue;
+      const la = Math.hypot(n.x - p.x, n.z - p.z) || 1, lb = Math.hypot(q.x - n.x, q.z - n.z) || 1;
+      const ax = (n.x - p.x) / la, az = (n.z - p.z) / la, bx = (q.x - n.x) / lb, bz = (q.z - n.z) / lb;
+      const c = ax * bx + az * bz, side = Math.sign(ax * bz - az * bx) || 1;       // 오른쪽으로 꺾이면 왼쪽이 바깥
+      if (c > 0.9999) continue;
+      const wedge = (arr, hw, y) => arr.push(n.x, elev + y, n.z, n.x + az * hw * side, elev + y, n.z - ax * hw * side, n.x + bz * hw * side, elev + y, n.z - bx * hw * side);
+      const w = Math.max(...es.map(e => e.width || 23)) / 2, ln = es.every(e => e.kind === 'apron') && og;
+      wedge(ln ? lane : conc, w, 0.14);
+      if (!ln) wedge(shoulder, w + 7, 0.07);
+      if (c > 0.6) continue;
     }
-    disc(conc, n, es.length > 2 ? 15 : Math.max(...es.map(e => e.width || 23)) / 2, 0.135);
+    disc(og && es.every(e => e.kind === 'apron') ? lane : conc, n, es.length > 2 ? 15 : Math.max(...es.map(e => e.width || 23)) / 2, 0.135);
   }
   // 정지 위치 표지 (노란 실선 2 + 점선 2 대신 굵은 띠 2개) · 정지선 등(빨강)
   for (const h of net.holds) {
@@ -271,22 +307,29 @@ function buildTaxiways(ap, quality) {
     }
     for (let k = -2; k <= 2; k++) red.push(h.x - ux * 3 - uz * k * 4.5, elev + 0.45, h.z - uz * 3 + ux * k * 4.5);
   }
-  const mesh = (arr, color, factor) => {
+  const mesh = (arr, mat, uvSize) => {
+    if (!arr.length) return;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    if (uvSize) geo.setAttribute('uv', planarUV(arr, ap.geo.pos, ap.geo.runways[0].dir, uvSize));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: factor, polygonOffsetUnits: factor * 2 }));
+    const m = new THREE.Mesh(geo, mat);
     m.receiveShadow = quality !== 'low';
-    return m;
+    g.add(m);
   };
-  g.add(mesh(conc, 0x8e8e8a, -1));
-  g.add(mesh(yel, 0xe8c020, -2));
+  const macro = quality === 'low' ? 0 : 0.5;
+  mesh(shoulder, pavementMaterial({ color: 0x62635f, map: asphaltTexture(), side: THREE.DoubleSide }, { macro, flood }), ASPHALT_M * 1.3);
+  mesh(conc, pavementMaterial({ color: 0x8b8b88, map: asphaltTexture(), side: THREE.DoubleSide }, { macro, flood }), ASPHALT_M);
+  mesh(lane, pavementMaterial({ color: 0xb2b1aa, map: concreteTexture(), side: THREE.DoubleSide }, { macro: macro * 0.64, flood }), CONCRETE_M);
+  mesh(yel, pavementMaterial({ color: 0xe8c020, side: THREE.DoubleSide }, { macro: 0, flood }));
   const pts = (arr, color, size) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
     return new THREE.Points(geo, new THREE.PointsMaterial({ color, size, sizeAttenuation: false, fog: false }));
   };
   g.add(pts(blue, 0x3060ff, 1.6));
+  const gl = pts(green, 0x35e06a, 1.5); gl.visible = false; g.add(gl);
+  g.userData.setLight = ({ level }) => { gl.visible = level > 0.3; };
   // 정지선 등: 항상 켜 둔 고정 표시 (경로상 활성 정지선은 지상 활주 안내에서 따로 그림)
   const stop = pts(red, 0x801010, 1.4);
   g.add(stop);

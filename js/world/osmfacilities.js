@@ -1,6 +1,10 @@
 // OSM 공항 시설 렌더링: 계류장 포장 · 건물(높이 반영 돌출) · 탑승교 · 관제탑
 // 데이터: © OpenStreetMap contributors (ODbL)
 import * as THREE from '../../vendor/three.module.min.js';
+import { facade, bridgeTexture, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
+import { buildSigns, buildShadows, planFlood, buildMasts } from './airportdetail.js';
+import { mulberry } from './world.js';
+import { pointInRing } from './osmnet.js';
 
 const V2 = (p) => new THREE.Vector2(p.x, p.z);
 
@@ -31,6 +35,7 @@ function fillPoly(arr, outer, holes, y, col, colArr) {
   }
 }
 
+const WHITE = new THREE.Color(0xffffff);
 const PAL = {
   terminal: { wall: 0xaebdc8, roof: 0x8c9ba6 },
   hangar: { wall: 0xc8c8c0, roof: 0x7f8a8e },
@@ -41,6 +46,9 @@ const PAL = {
 export function buildOsmFacilities(ap, quality) {
   const g = new THREE.Group();
   const og = ap.geo.osmGeo, elev = ap.geo.elev;
+  const fine = quality !== 'low';                 // 낮음: 질감 얼룩 · 그림자 · 지붕 설비 생략
+  const flood = planFlood(ap);
+  const levels = [(k) => { flood.level.value = k * 1.7; }];
 
   // ── 계류장 (OSM 계류장 + 주기장마다 터미널 벽 ~ 통로 사이 포장: 계류장 자료가 빠진 곳 보완) ──
   const apr = [];
@@ -48,26 +56,31 @@ export function buildOsmFacilities(ap, quality) {
   for (const s of ap.net?.stands || []) {
     const P = ap.net.nodes[s.lane];
     const h = s.hdg * Math.PI / 180, f = { x: Math.sin(h), z: -Math.cos(h) }, r = { x: -f.z, z: f.x };
-    const front = Math.min(s.faceQ ? s.termDist : 30, 45), back = Math.hypot(P.x - s.x, P.z - s.z) + 14, hw = 30;
+    const front = Math.min(s.faceQ ? s.termDist : 30, 45), back = Math.hypot(P.x - s.x, P.z - s.z) + 14, hw = 44;
     const q = [[front, -hw], [front, hw], [-back, hw], [-back, -hw]].map(([a, b]) => ({ x: s.x + f.x * a + r.x * b, z: s.z + f.z * a + r.z * b }));
     fillPoly(apr, [...q, q[0]], [], elev + 0.10);
   }
   if (apr.length) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(apr, 3));
+    geo.setAttribute('uv', planarUV(apr, ap.geo.pos || ap.geo.runways[0].A, ap.geo.runways[0].dir, CONCRETE_M));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x9a9a95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    const m = new THREE.Mesh(geo, pavementMaterial({ color: 0xb2b1aa, map: concreteTexture() }, { macro: fine ? 0.32 : 0, flood }));
     m.receiveShadow = quality !== 'low';
     g.add(m);
   }
 
-  // ── 건물 ──
-  const pos = [], col = [];
-  const c = new THREE.Color();
-  for (const b of [...og.buildings, ...missingTerminals(ap)]) {
-    if (b.kind === 'roof' && b.h < 4) continue;
+  // ── 건물: 외벽(종류별 질감) + 지붕 · 처마 ──
+  const walls = { terminal: { pos: [], col: [], uv: [] }, hangar: { pos: [], col: [], uv: [] }, other: { pos: [], col: [], uv: [] } };
+  const pos = [], col = [];                       // 지붕 · 처마
+  const c = new THREE.Color(), units = [], rnd = mulberry(ap.icao.charCodeAt(3));
+  const blds = [...og.buildings, ...missingTerminals(ap)].filter(b => !(b.kind === 'roof' && b.h < 4));
+  for (const b of blds) {
     const pal = PAL[b.kind] || PAL.other;
-    const top = elev + b.h, bot = elev + (b.minH || 0) - 1;
+    const type = b.kind === 'terminal' ? 'terminal' : b.kind === 'hangar' || b.kind === 'industrial' || /cargo/i.test(b.name) ? 'hangar' : 'other';
+    const F = facade(type), W = walls[type], tint = b.kind === 'terminal' ? 1 : 0.86 + rnd() * 0.14;
+    const top = elev + b.h, bot = elev + (b.minH || 0) - 0.05;
+    const eave = Math.min(type === 'terminal' ? 1.8 : 0.9, (top - bot) * 0.25), wt = top - eave;
     for (const rg of b.rings) {
       for (const ring of [rg.outer, ...rg.holes]) {
         const r = cleanRing(ring);
@@ -75,29 +88,59 @@ export function buildOsmFacilities(ap, quality) {
         // signedArea > 0 인 방향이면 아래 사각형의 법선이 바깥쪽 — 바깥 고리는 그 방향으로, 구멍은 반대로
         const cw = signedArea(r) > 0, isHole = ring !== rg.outer;
         const seq = (cw === isHole) ? r.slice().reverse() : r;
-        c.set(pal.wall);
+        c.set(pal.wall).lerp(WHITE, 0.45);
+        let run = 0;
         for (let i = 0; i < seq.length; i++) {
-          const p = seq[i], q = seq[(i + 1) % seq.length];
-          // 벽 사각형 (바깥 법선) — 방향에 따라 약간 음영
-          const sh = 0.86 + 0.14 * Math.abs(Math.cos(Math.atan2(q.z - p.z, q.x - p.x) + 0.6));
-          const cc = { r: c.r * sh, g: c.g * sh, b: c.b * sh };
-          const quad = [[p, bot], [p, top], [q, top], [p, bot], [q, top], [q, bot]];
-          for (const [v, y] of quad) { pos.push(v.x, y, v.z); col.push(cc.r, cc.g, cc.b); }
+          const p = seq[i], q = seq[(i + 1) % seq.length], L = Math.hypot(q.x - p.x, q.z - p.z);
+          // 아래쪽이 살짝 어두운 외벽 (땅에 가까울수록 빛이 덜 듦)
+          const u0 = run / F.w, u1 = (run + L) / F.w, vt = (wt - bot) / F.h; run += L;
+          const lo = tint * 0.74, hi = tint;
+          for (const [v, y, u, t, k] of [[p, bot, u0, 0, lo], [p, wt, u0, vt, hi], [q, wt, u1, vt, hi], [p, bot, u0, 0, lo], [q, wt, u1, vt, hi], [q, bot, u1, 0, lo]]) {
+            W.pos.push(v.x, y, v.z); W.uv.push(u, t); W.col.push(k, k, k);
+          }
+          for (const [v, y] of [[p, wt], [p, top], [q, top], [p, wt], [q, top], [q, wt]]) { pos.push(v.x, y, v.z); col.push(c.r, c.g, c.b); }
         }
       }
       c.set(pal.roof);
       fillPoly(pos, rg.outer, rg.holes, top, c, col);
     }
+    // 지붕 설비 (환기 · 냉방 장치)
+    if (fine && b.size > 45) {
+      const R = b.rings[0], xs = R.outer.map(p => p.x), zs = R.outer.map(p => p.z);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), n = Math.min(60, (x1 - x0) * (z1 - z0) / 1400);
+      for (let i = 0; i < n; i++) {
+        const p = { x: x0 + rnd() * (x1 - x0), z: z0 + rnd() * (z1 - z0) };
+        if ([[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]].every(([a, e]) => { const t = { x: p.x + a, z: p.z + e }; return pointInRing(R.outer, t) && !R.holes.some(h => pointInRing(h, t)); }))
+          units.push({ ...p, y: top, w: 3 + rnd() * 5, d: 3 + rnd() * 4, h: 1.4 + rnd() * 1.6, a: Math.atan2(R.outer[1].z - R.outer[0].z, R.outer[1].x - R.outer[0].x) });
+      }
+    }
   }
-  if (pos.length) {
+  const solid = (P, C, mat, U) => {
+    if (!P.length) return;
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+    if (U) geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
-    m.castShadow = m.receiveShadow = quality !== 'low';
+    const m = new THREE.Mesh(geo, mat);
+    m.receiveShadow = fine;                       // 건물 그림자는 buildShadows가 따로 그림
     g.add(m);
+  };
+  for (const [type, W] of Object.entries(walls)) {
+    const F = facade(type), mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: F.map, emissive: 0xffffff, emissiveMap: F.glow, emissiveIntensity: 0 });
+    levels.push((k) => { mat.emissiveIntensity = k * (type === 'terminal' ? 0.85 : 0.7); });
+    solid(W.pos, W.col, mat, W.uv);
   }
+  solid(pos, col, pavementMaterial({ vertexColors: true }, { macro: fine ? 0.35 : 0 }));
+  if (units.length) {
+    const ug = new THREE.BoxGeometry(1, 1, 1); ug.translate(0, 0.5, 0);
+    const inst = new THREE.InstancedMesh(ug, new THREE.MeshLambertMaterial({ color: 0xb9bdbd }), units.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    units.forEach((u, i) => inst.setMatrixAt(i, m.compose(new THREE.Vector3(u.x, u.y, u.z), q.setFromAxisAngle(up, -u.a), new THREE.Vector3(u.w, u.h, u.d))));
+    inst.computeBoundingSphere(); g.add(inst);
+  }
+  let shadow = null;
+  if (fine) { shadow = buildShadows(ap, blds, quality); if (shadow) g.add(shadow.mesh); }
 
   // ── 탑승교: OSM 탑승교가 없으면 주기장마다 터미널 벽 → 앞문(기준점 앞 12m, 왼쪽 3.5m) ──
   const jb = [];
@@ -105,7 +148,12 @@ export function buildOsmFacilities(ap, quality) {
   const stands = ap.net?.stands || [];
   const hasOsmJb = og.jetBridges.length > 0;
   if (hasOsmJb) {
-    for (const l of og.jetBridges) for (let i = 1; i < l.length; i++) seg(l[i - 1], l[i], 3.6, 4, 3.4);
+    for (const l of og.jetBridges) {
+      for (let i = 1; i < l.length; i++) seg(l[i - 1], l[i], 3.6, 4, 3.4);
+      // 끝에서 6m 안쪽 받침 다리
+      const a = l[l.length - 2], b = l[l.length - 1], L = Math.hypot(b.x - a.x, b.z - a.z);
+      if (L > 9) { const t = 1 - 6 / L, p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }, ux = (b.x - a.x) / L * 0.4, uz = (b.z - a.z) / L * 0.4; seg({ x: p.x - ux, z: p.z - uz }, { x: p.x + ux, z: p.z + uz }, 3, 0, 4); }
+    }
   }
   for (const s of stands) {
     if (!s.faceQ || s.termDist > 70) continue;
@@ -120,7 +168,10 @@ export function buildOsmFacilities(ap, quality) {
   }
   if (jb.length) {
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0xbfc6cc }), jb.length);
+    { const u = box.attributes.uv, n = box.attributes.normal; for (let i = 0; i < u.count; i++) if (Math.abs(n.getY(i)) > 0.5) u.setXY(i, 0.03, 0.02); }   // 지붕 · 바닥은 단색
+    const jbMat = new THREE.MeshLambertMaterial({ map: bridgeTexture(), emissive: 0xffe0b0, emissiveMap: bridgeTexture(), emissiveIntensity: 0 });
+    const inst = new THREE.InstancedMesh(box, jbMat, jb.length);
+    levels.push((k) => { jbMat.emissiveIntensity = k * 0.3; });
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     jb.forEach((s, i) => {
       const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz);
@@ -142,7 +193,15 @@ export function buildOsmFacilities(ap, quality) {
     shaft.position.set(tw.x, elev + twH / 2, tw.z); g.add(shaft);
   }
   const cab = new THREE.Mesh(new THREE.CylinderGeometry(10, 8, 8, 12), new THREE.MeshLambertMaterial({ color: 0x2c4a5c }));
-  cab.position.set(tw.x, elev + twH + (drawn ? 4 : 4), tw.z); g.add(cab);
+  cab.position.set(tw.x, elev + twH + 4, tw.z); g.add(cab);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(10.8, 10.8, 1, 12), new THREE.MeshLambertMaterial({ color: 0xd8d8d0 }));
+  cap.position.set(tw.x, elev + twH + 8.4, tw.z); g.add(cap);
+
+  // ── 표지판 · 투광등 ──
+  const signs = buildSigns(ap, quality, flood), masts = buildMasts(ap, flood);
+  g.add(signs.group, masts.group); levels.push(signs.setLevel, masts.setLevel);
+  g.userData.setLight = ({ level, sun, shadow: st }) => { for (const f of levels) f(level); shadow?.set(sun, st); };
+  g.userData.flood = flood;
   return g;
 }
 

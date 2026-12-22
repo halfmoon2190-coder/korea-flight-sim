@@ -579,7 +579,9 @@ function frame(now) {
     clouds.update(camera.position, weather.base * FT, weather.top * FT, weather.cover, scene.fog.far * 1.5, scene.fog.color,
       night ? { light: new THREE.Color(0.18, 0.2, 0.24), dark: new THREE.Color(0.08, 0.09, 0.11) } : env.time === 'day' ? { light: new THREE.Color(1, 1, 1), dark: new THREE.Color(0.72, 0.75, 0.8) } : { light: new THREE.Color(1, 0.86, 0.76), dark: new THREE.Color(0.55, 0.5, 0.55) });
   } else clouds.update(camera.position, null);
-  landLight.intensity = env.time === 'night' && ac.gearPos > 0.5 && running ? 2.5e5 : 0;
+  // 밤 등화: 게이트에서는 끔, 지상 저속은 활주등(약하게), 이착륙은 착륙등
+  const atGate = taxi.active && ['gate', 'pushWait', 'push', 'parked'].includes(taxi.stage) || taxi.stage === 'parked';
+  landLight.intensity = env.time !== 'night' || ac.gearPos <= 0.5 || !running || atGate ? 0 : ac.wow && ac.gs < 30 * KT ? 3e4 : 2.5e5;
   world.update(camera.position, ac.pos);
   renderer.render(scene, camera);
 
@@ -595,7 +597,7 @@ function frame(now) {
   fcuT += dt; if (fcuT > 0.1) { fcuT = 0; updateFcu(); }
   audio.update(ac, rig.view, frozen);
 
-  warnT += dt; if (warnT > 0.25) { warnT = 0; updateWarnings(); updateNav(); }
+  warnT += dt; if (warnT > 0.25) { warnT = 0; model.setFlood(korea && world === korea ? korea.floodAt(ac.pos) : 0); updateWarnings(); updateNav(); }
   const showTaxi = running && taxi.active && !ac.crashed;
   $('taxiPanel').hidden = !showTaxi;
   if (showTaxi) { if (!$('minimap').hidden) $('minimap').hidden = true; }
@@ -921,6 +923,10 @@ function setupEnvironment() {
   env.setConditions({ time: envCfg.tod, vis: weather.vis, overcast: weather.cover > 0.8 ? weather.cover : weather.cover * 0.3 });
   practice.setNight(envCfg.tod === 'night');
   korea?.setNight(envCfg.tod === 'night');
+  // 공항 불빛: 밤 1, 새벽·석양 0.5, 저시정 0.35 · 건물 그림자: 흐리면 옅게
+  const dim = weather.vis < 5000 ? 0.35 : 0;
+  korea?.setLight({ level: { night: 1, dawn: 0.5, dusk: 0.5 }[envCfg.tod] ?? dim, sun: env.sunDir,
+    shadow: envCfg.tod === 'night' ? 0 : ({ dawn: 0.28, dusk: 0.28 }[envCfg.tod] ?? 0.48) * (1 - Math.min(1, weather.cover)) });
   clouds.key = '';
   // 관제
   atc.enabled = envCfg.atc;

@@ -33,6 +33,13 @@
   - 가장 큰 연결 부분만 사용. lineupNode는 활주로 끝 450m 이내 진입점만(아니면 게이트 출발 불가 → 활주로 시작)
   - 이름 없는 유도로는 이웃 이름 상속, 번호 없는 주기장은 순서 번호
 - `js/world/osmfacilities.js`: 계류장(+주기장별 보완 포장), 건물 돌출(높이·층수, 기본값), 탑승교(OSM 또는 생성), 김해처럼 터미널 자료가 없으면 탑승교 뿌리 뒤 근사 블록
+- 공항 그래픽 1차(2026-12, 이미지 파일 없이 코드로 생성 → 용량 증가 거의 없음):
+  - `js/world/textures.js`: 콘크리트 · 아스팔트 · 타이어 자국 · 외벽(terminal/hangar/other, 밤 창문 emissive) · 탑승교 캔버스 질감. `pavementMaterial()`(얼룩 + 밤 투광등), `groundDetail()`(잔디결)
+  - `js/world/airportdetail.js`: 표지판(글자판 atlas 1장: 활주로 진입 빨강, 갈림길 노랑/검정, 게이트 번호) · 건물 그림자(위에서 본 캔버스 1장, 해 방향이 바뀌면 다시 그림) · 투광등 기둥과 바닥 빛
+  - 시간대 연동: `korea.setLight({level, sun, shadow})` → 각 그룹 `userData.setLight`. 밤 기체 밝기 `korea.floodAt()` → `model.setFlood()`. 착륙등은 게이트에서 끔, 지상 저속은 약하게
+  - 비용 주의: 로그 깊이 버퍼는 early-z가 없어 겹친 바닥 층을 모두 계산함 → 지형 · 포장 셰이더의 texture 읽기를 늘리지 말 것(잔디 1회, 포장 얼룩 1회). 소프트웨어 렌더링 기준 이전 대비 1.2~1.45배
+  - 유도로 포장은 활주로 안쪽에서 잘라냄(`outside`/`inRwy`), 꺾인 곳은 삼각형으로 메움. 갓길 y 0.07, 바닥 글자 0.235, 그림자 0.26
+  - 2차 예정: 주기된 비행기 · 지상 차량 (사용자 PC에서 1차 fps 확인 후)
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22
