@@ -124,7 +124,7 @@ export class Taxi {
     // 앞쪽 연결로 후보마다 게이트까지 경로를 구해 가장 짧은 것 (단, 너무 먼 출구는 감점)
     const list = this.net.rwyNodes.get(rwyGeo);
     const u0 = (pos.x - rwyGeo.A.x) * rwyGeo.dir.x + (pos.z - rwyGeo.A.z) * rwyGeo.dir.z;
-    const stands = stand ? [stand] : this.net.stands;
+    const stands = stand ? [stand] : this.net.freeStands?.length ? this.net.freeStands : this.net.stands;      // 다른 비행기가 없는 게이트만
     for (const R of list) {
       const ahead = (R.u - u0) * dirSign;
       if (ahead < minAhead && R !== (dirSign > 0 ? list[list.length - 1] : list[0])) continue;

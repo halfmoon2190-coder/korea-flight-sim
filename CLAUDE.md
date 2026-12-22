@@ -39,7 +39,13 @@
   - 시간대 연동: `korea.setLight({level, sun, shadow})` → 각 그룹 `userData.setLight`. 밤 기체 밝기 `korea.floodAt()` → `model.setFlood()`. 착륙등은 게이트에서 끔, 지상 저속은 약하게
   - 비용 주의: 로그 깊이 버퍼는 early-z가 없어 겹친 바닥 층을 모두 계산함 → 지형 · 포장 셰이더의 texture 읽기를 늘리지 말 것(잔디 1회, 포장 얼룩 1회). 소프트웨어 렌더링 기준 이전 대비 1.2~1.45배
   - 유도로 포장은 활주로 안쪽에서 잘라냄(`outside`/`inRwy`), 꺾인 곳은 삼각형으로 메움. 갓길 y 0.07, 바닥 글자 0.235, 그림자 0.26
-  - 1차 적용 후 사용자 PC에서 프레임 괜찮음 확인(2026-12) → 2차 예정: 주기된 비행기 · 지상 차량
+  - 1차 적용 후 사용자 PC에서 프레임 괜찮음 확인(2026-12)
+- 공항 그래픽 2차(2026-12): 주기된 비행기 · 지상 차량 (비행 시작마다 새 배치, `store 'traffic'` off/normal/busy)
+  - `js/ops/parking.js`(그래픽 없음, taxitest에서 검사): `planParking()` 도착 후보 게이트와 진입로 · 모든 유도로(날개폭+3m) · 건물 · 탑승교 · 투광등을 비우고 배치, 약 30%는 1.5배 큰 기체. `footprint()`/`hits()` 겹침 계산
+  - `js/world/traffic.js`: `buildTraffic(ap)` InstancedMesh(기체 · 도색 · 창문 · 그림자 · 차량 8종), 터미널 앞 도로 왕복 차량, `PushTug`(토잉카). 대수 상한은 그래픽 품질별 `LIMIT`
+  - `net.freeStands`가 있으면 `setupArrival`이 그중에서만 게이트 배정. 접촉 시 감점 `parkedHit`
+  - `osmnet.js`: 날개가 탑승교와 겹치는 주기장은 정지 위치를 최대 24m 뒤로 (OSM 위치가 앞바퀴 기준인 경우)
+  - 프레임 시간은 소프트웨어 렌더링 기준 1차 대비 약 4~8% 증가, 삼각형 최대 +20%. 사용자 PC fps 확인 필요
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22

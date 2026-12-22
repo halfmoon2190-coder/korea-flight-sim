@@ -1,6 +1,7 @@
 // OpenStreetMap 공항 데이터 → 월드 좌표 기하 + 지상 활주 네트워크
 // 데이터: © OpenStreetMap contributors (ODbL) — data/osm/<ICAO>.json (tools/build_osm.py로 생성)
 // 순수 계산 모듈 (three.js 없음) — 브라우저와 Node 테스트에서 함께 사용
+import { footprint, hits, strip } from '../ops/parking.js';
 import { toWorld } from '../geo/proj.js';
 import { TaxiNet, hdgOf } from './taxinet.js';
 
@@ -251,6 +252,7 @@ export class OsmTaxiNet extends TaxiNet {
       return best;
     };
     const aprons = g.osmGeo?.aprons || [];
+    const segs = jbs.flatMap(l => l.slice(1).map((q, i) => strip(l[i], q, 1.8)));
     const inApron = (p) => aprons.some(a => pointInRing(a.outer, p));
     const termOk = terms.length > 0 || !jbs.length;        // 터미널 건물이 없고 탑승교만 있으면 탑승교로 판정
     const seen = new Set();
@@ -298,6 +300,12 @@ export class OsmTaxiNet extends TaxiNet {
       let faceQ = t?.q || jb?.root || null, termDist = t?.d ?? (jb ? Math.hypot(jb.root.x - S.x, jb.root.z - S.z) : 999);
       if (t && t.d < 26) { S = { x: S.x - fwd.x * (26 - t.d), z: S.z - fwd.z * (26 - t.d) }; termDist = 26; }
       if (!t && jb) { const ahead = dot(sub(jb.tip, S), fwd); if (ahead < 10) S = { x: S.x - fwd.x * (12 - ahead), z: S.z - fwd.z * (12 - ahead) }; }
+      // OSM 정지 위치는 앞바퀴 기준인 경우가 많음: 날개가 탑승교와 겹치면 겹치지 않을 때까지 뒤로 (최대 24m)
+      if (segs.length) {
+        const h = hdgOf(fwd), clash = (d) => hits(footprint({ x: S.x - fwd.x * d, z: S.z - fwd.z * d }, h, 1, 0.5).slice(1), segs);
+        const room = Math.hypot(le.q.x - S.x, le.q.z - S.z) - 28;
+        for (let d = 0; d <= Math.min(24, room); d += 2) if (!clash(d)) { S = { x: S.x - fwd.x * d, z: S.z - fwd.z * d }; termDist += d; break; }
+      }
       cand.push({ S, ref: (s.ref || '').toString().trim(), contact, le, faceQ, termDist });
     }
     // 원격 주기장(탑승교 없음)은 탑승교 주기장이 적을 때만

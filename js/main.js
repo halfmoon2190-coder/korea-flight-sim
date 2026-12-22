@@ -28,6 +28,7 @@ import { Audio } from './audio.js';
 import { SCENARIOS, WEIGHTS, ROUTE_STARTS, setupRoute, findRunwayEnd } from './scenarios.js';
 import { evaluateLanding } from './ui/landing.js';
 import { Taxi } from './ops/taxi.js';
+import { PushTug } from './world/traffic.js';
 import { TaxiGuide, drawTaxiMap } from './view/taxiguide.js';
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +58,7 @@ const rwy = practice.runways[0];
 const ac = new Aircraft(world.groundAt);
 const model = buildAircraftModel(quality);
 scene.add(model.root);
+const tug = new PushTug(scene); let floodK = 0;
 const rig = new CameraRig(camera, renderer.domElement);
 const cockpit = new Cockpit(quality);
 scene.add(cockpit.root);
@@ -173,6 +175,7 @@ function buildRouteMenu() {
   } else info = '같은 공항 — 이착륙·장주 연습 (시작 방식에서 접근/최종접근을 고르면 도착 활주로로 접근합니다)';
   if (b.note) info += `<br>※ ${b.short}: ${b.note}`;
   $('routeInfo').innerHTML = info;
+  $('optTraffic').value = store.get('traffic', 'normal');
   $('optTaxiIn').checked = store.get('taxiIn', true);
   $('optCruiseFf').value = String(store.get('cruiseFf', 4));
   $('optTodLead').value = String(store.get('todLead', 5));
@@ -238,6 +241,7 @@ $('optGuide').onchange = (e) => { store.set('guide', e.target.checked); rings.en
 $('optFd').onchange = (e) => { store.set('fd', e.target.checked); ap.fd = e.target.checked; };
 $('opt3d').onchange = (e) => { cockpit3d = e.target.checked; store.set('cockpit3d_v2', cockpit3d); };
 $('optPanel').onchange = (e) => { panelSize = e.target.value; store.set('panelSize', panelSize); inst.scale = PANEL_SIZES[panelSize]; };
+$('optTraffic').onchange = (e) => { store.set('traffic', e.target.value); };
 $('optTaxiIn').onchange = (e) => store.set('taxiIn', e.target.checked);
 $('optCruiseFf').onchange = (e) => store.set('cruiseFf', +e.target.value);
 $('optTodLead').onchange = (e) => store.set('todLead', +e.target.value);
@@ -253,6 +257,7 @@ async function startFlight() {
     speeds = ac.speeds(AC.oew + ac.payload + ac.fuelInit);
     taxi.reset();
     if (route.start === 'gate' && !setupGate()) route.start = 'takeoff';
+    planTraffic();
     setupRoute(ac, korea, route, speeds);
     if (ac.toFlap === 2 && ac.wow && route.start !== 'gate') { ac.ctl.flapLever = 2; ac.flapPos = 2; ac.is1F = false; }
     flight = { startTime: ac.time, dep: route.dep, dest: route.dest };
@@ -596,7 +601,8 @@ function frame(now) {
   // 밤 등화: 게이트에서는 끔, 지상 저속은 활주등(약하게), 이착륙은 착륙등
   const atGate = taxi.active && ['gate', 'pushWait', 'push', 'parked'].includes(taxi.stage) || taxi.stage === 'parked';
   landLight.intensity = env.time !== 'night' || ac.gearPos <= 0.5 || !running || atGate ? 0 : ac.wow && ac.gs < 30 * KT ? 3e4 : 2.5e5;
-  world.update(camera.position, ac.pos);
+  world.update(camera.position, ac.pos, frozen ? 0 : dt);
+  tug.update(frozen ? 0 : dt * timeScale, ac, taxi, floodK);
   renderer.render(scene, camera);
 
   const guide = computeGuide();
@@ -611,7 +617,7 @@ function frame(now) {
   fcuT += dt; if (fcuT > 0.1) { fcuT = 0; updateFcu(); }
   audio.update(ac, rig.view, frozen);
 
-  warnT += dt; if (warnT > 0.25) { warnT = 0; model.setFlood(korea && world === korea ? korea.floodAt(ac.pos) : 0); updateWarnings(); updateNav(); }
+  warnT += dt; if (warnT > 0.25) { warnT = 0; floodK = korea && world === korea ? korea.floodAt(ac.pos) : 0; model.setFlood(floodK); updateWarnings(); updateNav(); }
   const showTaxi = running && taxi.active && !ac.crashed;
   $('taxiPanel').hidden = !showTaxi;
   if (showTaxi) { if (!$('minimap').hidden) $('minimap').hidden = true; }
@@ -642,7 +648,7 @@ window.__kfs = {
   /** 테스트용 빨리 감기 (초) */
   weather, atc, failures, env, setEnv: (cfg) => Object.assign(envCfg, cfg),
   ff(sec) { const n = Math.round(sec / DT); for (let i = 0; i < n && !ac.crashed; i++) { ac.wind = weather.sample(DT, ac.altFt, Math.max(0, ac.ra), ac.hdgOffset || 0); ap.update(DT); taxi.preStep(DT, ac); ac.step(DT); taxi.postStep(DT, ac); if (i % 120 === 0) { ac.hdgOffset = hdgOffsetAt(); if (running && monitor) updateTaxi(1); } } processEvents(); },
-  taxi, autoFf,
+  taxi, tug, autoFf,
 };
 
 /* ───────── 2단계 보조 기능 ───────── */
@@ -1026,6 +1032,13 @@ function taxiAction(a) {
   toast(taxi.auto ? '자동 지상 활주 — 안내선을 따라 이동하고 정지선에서 멈춥니다 (조종 입력 시 해제 · = 키: 시간 가속)' : '자동 지상 활주 해제', 4000);
 }
 
+/** 주기된 비행기 · 지상 차량 배치: 비행마다 새로 (내 게이트는 비움) */
+const TRAFFIC = { off: 0, normal: 0.55, busy: 0.9 };
+function planTraffic() {
+  for (const a of korea.airports) a.net.freeStands = null;
+  korea.planTraffic(Math.floor(Math.random() * 1e6), TRAFFIC[store.get('traffic', 'normal')] ?? TRAFFIC.normal, taxi.stand ? { [route.dep]: [taxi.stand] } : {});
+}
+
 let taxiPanelT = 0;
 function updateTaxi(dt) {
   // 도착: 착륙 후 감속하면 게이트까지 경로 설정
@@ -1047,6 +1060,7 @@ function updateTaxi(dt) {
   const r = taxi.update(dt, ac);
   if (r === 'departed') monitor.add('taxi', `출발 지상 활주 완료 (게이트 ${taxi.stand.name} → RWY ${route.depRwy}, 약 ${Math.max(1, Math.round((ac.time - (taxiOutStart ?? ac.time)) / 60))}분)`, 0);
   if (r === 'parked') { monitor.add('taxi', `게이트 ${taxi.stand.name} 주기 완료`, 0); monitor.t.stop = ac.time; toast(`게이트 ${taxi.stand.name} 도착 — 운항 종료`, 4000); }
+  if (ac.wow && ac.gs > 0.2 && taxi.stage !== 'push' && korea && korea.touchingParked(ac.pos, ac.heading)) taxi.event('주기된 비행기와 접촉 — 안내선을 따라가세요', -20, 'parkedHit');
   while (taxi.events.length) {
     const e = taxi.events.shift();
     monitor.add('taxi', e.text, e.delta);

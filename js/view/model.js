@@ -13,7 +13,8 @@ export function buildAircraftModel(quality) {
   const glass = new THREE.MeshLambertMaterial({ color: 0x14202c });
   const metal = new THREE.MeshLambertMaterial({ color: 0x8a9096 });
   const tire = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
-  const seg = quality === 'low' ? 14 : 22;
+  const lite = quality === 'parked';            // 주기된 비행기용 단순 모델 (world/traffic.js)
+  const seg = lite ? 10 : quality === 'low' ? 14 : 22;
 
   const R = 1.98, cy = -0.12;
   // 동체 (원통) z: -10.5 ~ 13
@@ -21,7 +22,7 @@ export function buildAircraftModel(quality) {
   body.rotation.x = Math.PI / 2; body.position.set(0, cy, 1.25);
   root.add(body);
   // 기수
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(R, seg, 12, 0, Math.PI * 2, 0, Math.PI / 2), white);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(R, seg, lite ? 5 : 12, 0, Math.PI * 2, 0, Math.PI / 2), white);
   nose.scale.set(1, 3.0, 1); nose.rotation.x = -Math.PI / 2; nose.position.set(0, cy, -10.5);
   root.add(nose);
   // 꼬리 원뿔 z: 13 ~ 21 (위로 휘어 올라감)
@@ -36,19 +37,19 @@ export function buildAircraftModel(quality) {
   belly.rotation.x = Math.PI / 2; belly.position.copy(body.position); root.add(belly);
   for (const [side, phi] of [[1, Math.PI * 0.40], [-1, Math.PI * 1.48]]) {
     const st = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.02, R + 0.02, 23.5, seg, 1, true, phi, 0.12), blue);
-    st.rotation.x = Math.PI / 2; st.position.copy(body.position); root.add(st);
+    st.rotation.x = Math.PI / 2; st.position.copy(body.position); st.userData.role = 'paint'; root.add(st);
     const st2 = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.02, R + 0.02, 23.5, seg, 1, true, phi + (side > 0 ? 0.14 : -0.08), 0.06), teal);
     st2.rotation.x = Math.PI / 2; st2.position.copy(body.position); root.add(st2);
   }
   // 객실 창문 띠
   for (const s of [-1, 1]) {
     const win = new THREE.Mesh(new THREE.PlaneGeometry(21, 0.28), dark);
-    win.position.set(s * (R + 0.03), cy + 0.45, 1.6); win.rotation.y = s * Math.PI / 2;
+    win.position.set(s * (R + 0.03), cy + 0.45, 1.6); win.rotation.y = s * Math.PI / 2; win.userData.role = 'glass';
     root.add(win);
   }
   // 조종석 창
-  const cw = new THREE.Mesh(new THREE.SphereGeometry(R * 1.005, 16, 6, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.30, Math.PI * 0.14), glass);
-  cw.scale.set(1, 1, 3.0); cw.rotation.y = Math.PI; cw.position.set(0, cy, -10.5);
+  const cw = new THREE.Mesh(new THREE.SphereGeometry(R * 1.005, lite ? 6 : 16, lite ? 2 : 6, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.30, Math.PI * 0.14), glass);
+  cw.scale.set(1, 1, 3.0); cw.rotation.y = Math.PI; cw.position.set(0, cy, -10.5); cw.userData.role = 'glass';
   root.add(cw);
 
   // 주날개 (후퇴각 25°, 상반각 5°)
@@ -76,11 +77,11 @@ export function buildAircraftModel(quality) {
     const eg = new THREE.Group();
     const nac = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.85, 4.2, seg, 1, true), grey);
     nac.rotation.x = Math.PI / 2; eg.add(nac);
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.09, 8, seg), metal);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.09, lite ? 4 : 8, seg), metal);
     lip.position.z = -2.1; eg.add(lip);
     const fan = new THREE.Mesh(new THREE.CircleGeometry(0.92, seg), dark);
     fan.position.z = -1.9; fan.rotation.y = Math.PI; eg.add(fan);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.2, 12), metal);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.2, lite ? 6 : 12), metal);
     cone.rotation.x = Math.PI / 2; cone.position.z = 2.6; eg.add(cone);
     const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.0, 3.6), white);
     pylon.position.set(0, 1.0, 0.6); eg.add(pylon);
@@ -106,7 +107,7 @@ export function buildAircraftModel(quality) {
     g.rotateY(-Math.PI / 2); // x(chord) → z
     g.translate(0.15, 0, 0);
     const fin = new THREE.Mesh(g, blue);
-    fin.position.set(0, 1.4, 13.6);
+    fin.position.set(0, 1.4, 13.6); fin.userData.role = 'paint';
     root.add(fin);
     // 꼬리 로고 (가상 항공사 KF)
     const logo = new THREE.Mesh(new THREE.CircleGeometry(1.0, 20), teal);
@@ -127,7 +128,7 @@ export function buildAircraftModel(quality) {
     g.add(strut);
     const wheels = new THREE.Group();
     for (let i = 0; i < nW; i++) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.35, 14), tire);
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.35, lite ? 8 : 14), tire);
       w.rotation.z = Math.PI / 2;
       w.position.set((i - (nW - 1) / 2) * spacing, gy + wheelR, 0);
       wheels.add(w);
@@ -159,7 +160,7 @@ export function buildAircraftModel(quality) {
     setFlood(k) {
       k = Math.round(k * 20) / 20;
       if (k === glow) return; glow = k;
-      for (const m of lam) m.emissive.copy(m.color).multiplyScalar(k * 0.3);
+      for (const m of lam) m.emissive.copy(m.color).multiplyScalar(k * 0.42);
     },
     update(ac, time) {
       // 플랩: 0~40°

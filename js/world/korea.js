@@ -8,6 +8,7 @@ import { mulberry } from './world.js';
 import { TaxiNet, taxiPads } from './taxinet.js';
 import { attachOsm } from './osmnet.js';
 import { buildOsmFacilities } from './osmfacilities.js';
+import { buildTraffic } from './traffic.js';
 import { asphaltTexture, ASPHALT_M, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
 
 /** 공항 정의 → 월드 좌표 기하 */
@@ -68,6 +69,7 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     }
     const fac = ap.geo.osmGeo ? buildOsmFacilitiesAll(ap, quality) : buildFacilities(ap, quality);
     group.add(fac); facs.push(fac);
+    if (ap.geo.osmGeo) { ap.traffic = buildTraffic(ap, quality, fac.userData.flood); fac.add(ap.traffic.group); }
   }
   onProgress?.(0.8);
 
@@ -99,8 +101,12 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     },
     /** 시간대 조명: level 0(낮)~1(밤) 공항 불빛, sun 해 방향, shadow 건물 그림자 진하기 */
     setLight(o) { lightLevel = o.level; for (const f of facs) f.traverse(x => x.userData.setLight?.(o)); },
-    update(camPos, acPos) {
+    /** 주기된 비행기 · 차량 배치 (비행 시작마다). keep: { ICAO: [비워 둘 주기장] } */
+    planTraffic(seed, density, keep = {}) { airports.forEach((ap, i) => ap.traffic?.setPlan({ seed: seed + i * 977, density, keep: keep[ap.icao] || [] })); },
+    touchingParked: (pos, hdg) => airports.some(ap => ap.traffic?.touching(pos, hdg)),
+    update(camPos, acPos, dt = 0) {
       tr.update(camPos);
+      for (const ap of airports) ap.traffic?.update(dt, camPos);
       for (const r of runways) {
         if (Math.abs(camPos.x - r.center.x) < 25000 && Math.abs(camPos.z - r.center.z) < 25000) r.updatePapi(camPos);
       }

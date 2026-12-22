@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const USE_OSM = !process.argv.includes('--approx');   // --approx: OSM 없이 근사 배치로 검증
 import { Taxi } from '../js/ops/taxi.js';
+import { planParking, footprint, hits } from '../js/ops/parking.js';
 
 const DT = 1 / 120;
 let failures = 0;
@@ -33,6 +34,9 @@ export function prepare(a) {
   return ap;
 }
 
+let parked = [], touched = 0;          // 주기된 비행기 외곽 · 내 기체와 닿은 횟수
+const setParked = (ap, seed, keep) => { const p = planParking(ap, { seed, density: 1, max: 100, keep }); ap.net.freeStands = p.free; parked = p.planes.map(q => footprint(q, q.hdg, q.k)); touched = 0; return p; };
+
 function sim(ac, taxi, seconds, done) {
   let maxXte = 0, maxGs = 0;
   const n = Math.round(seconds / DT);
@@ -43,6 +47,7 @@ function sim(ac, taxi, seconds, done) {
     const r = taxi.update(DT, ac);
     if (['taxi', 'parking'].includes(taxi.stage)) { maxXte = Math.max(maxXte, Math.abs(taxi.xte)); }
     maxGs = Math.max(maxGs, ac.gs / KT);
+    if (i % 30 === 0 && parked.length) { const A = footprint(ac.pos, ac.heading); if (parked.some(b => hits(A, b))) touched++; }
     if (ac.crashed) return { crashed: ac.crashed, maxXte, maxGs, t: i * DT };
     if (done(r)) return { r, maxXte, maxGs, t: i * DT };
   }
@@ -60,6 +65,7 @@ function departure(icao, rwyName, standIdx, atcOn) {
   const ok = taxi.setupDeparture(ap, stand, r, r.le === rwyName);
   check(`${icao} 게이트 ${stand.name} → RWY ${rwyName} 경로 생성`, ok, ok ? taxi.routeText.join(' ') + ` · ${Math.round(taxi.total)}m · 정지선 ${taxi.holds.length}` : '');
   if (!ok) return;
+  setParked(ap, 11, [stand]);
   ac.placeOnGround(stand.x, stand.z, stand.hdg);
   ac.ctl.flapLever = 0; ac.flapPos = 0;
   taxi.requestPushback();
@@ -74,6 +80,7 @@ function departure(icao, rwyName, standIdx, atcOn) {
   check('  자동 지상 활주 → 활주로 정렬 정지', taxi.stage === 'lineup' && !res.crashed,
     `${(res.t / 60).toFixed(1)}분, 최대 ${res.maxGs.toFixed(0)}kt, 중심선 최대 ${res.maxXte.toFixed(1)}m, 정렬 방위차 ${wrap180(ac.heading - rh).toFixed(1)}°, 활주로 중심 ${v.toFixed(1)}m`);
   check('  경로 이탈 없음 (중심선 8m 이내) · 정지선 위반 없음', res.maxXte < 8 && !taxi.events.some(e => e.delta <= -15), taxi.events.map(e => e.text).join(', ') || '없음');
+  check('  주기된 비행기와 닿지 않음', touched === 0, `${parked.length}대`);
   check('  정지선마다 허가 요청', taxi.holds.every(h => h.requested), msgs.join(','));
   check('  활주로 정렬 상태 (방위 ±6°, 중심선 ±6m)', Math.abs(wrap180(ac.heading - rh)) < 6 && Math.abs(v) < 6);
 }
@@ -97,6 +104,7 @@ function arrival(icao, rwyName, overshoot = false) {
   while (ac.gs > 35 * KT && n++ < 120 * 60) ac.step(DT);
   ac.ctl.brake = 0;
   taxi.vacated = true; taxi.stage = 'done';     // 앞 비행의 상태가 남아 있어도 새 도착에서 초기화되는지 (같은 화면에서 두 번째 비행)
+  const plan = setParked(ap, 23, []);
   const ok = taxi.setupArrival(ap, r, ac.pos, sg, ac.gs);
   check(`${icao} RWY ${rwyName} 착륙 → 게이트 경로`, ok, ok ? `출구 ${taxi.routeText[0]} · 게이트 ${taxi.stand.name} · ${Math.round(taxi.total)}m` : '');
   if (!ok) return;
@@ -120,6 +128,7 @@ function arrival(icao, rwyName, overshoot = false) {
   const res = sim(ac, taxi, 1500, (x) => { if (x === 'vacated') vac = true; return x === 'parked'; });
   const d = Math.hypot(ac.pos.x - taxi.stand.x, ac.pos.z - taxi.stand.z);
   check('  활주로 이탈 → 게이트 주기 (주기 브레이크)', res.r === 'parked' && vac && ac.ctl.parking, `${(res.t / 60).toFixed(1)}분, 최대 ${res.maxGs.toFixed(0)}kt, 중심선 최대 ${res.maxXte.toFixed(1)}m`);
+  check('  빈 게이트 배정 · 주기된 비행기와 닿지 않음', plan.free.includes(taxi.stand) && touched === 0, `${parked.length}대 주기`);
   check('  주기 위치 오차 < 5m · 방위', d < 5 && Math.abs(wrap180(ac.heading - taxi.stand.hdg)) < 8, `${d.toFixed(1)}m, ${wrap180(ac.heading - taxi.stand.hdg).toFixed(1)}°`);
 }
 
@@ -133,6 +142,19 @@ for (const a of AIRPORTS) {
   for (const s of ap.net.stands) { const t = ap.net.tree(s.lane); for (const [, , L] of ends) { total++; if (t.dist.has(L.id)) reach++; } }
   const names = ends.map(([r, e]) => e ? r.le : r.he).join(' ');
   check(`${a.icao}${ap.osm ? ' (OSM)' : ''}: 모든 게이트에서 출발 가능한 모든 활주로 끝 도달`, reach === total && ends.length >= 2, `${reach}/${total}, 게이트 ${ap.net.stands.length}, 활주로 끝 ${names}`);
+}
+
+console.log('\n=== 주기된 비행기 배치 ===');
+for (const a of AIRPORTS) {
+  const ap = prepare(a); let bad = 0, n = [], few = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const keep = [ap.net.stands[seed % ap.net.stands.length]], p = planParking(ap, { seed, density: 1, max: 100, keep }), F = p.planes.map(q => footprint(q, q.hdg, q.k));
+    for (let i = 0; i < F.length; i++) for (let j = 0; j < i; j++) if (hits(F[i], F[j])) bad++;
+    for (const s of p.free) { const A = footprint(s, s.hdg); if (F.some(b => hits(A, b))) bad++; }
+    if (p.free.length < 4 || !p.free.includes(keep[0])) few++;
+    n.push(p.planes.length);
+  }
+  check(`${a.icao}: 서로 · 빈 게이트와 겹치지 않음 (20가지 배치)`, !bad && !few, `${Math.min(...n)}~${Math.max(...n)}대`);
 }
 
 console.log('\n=== 출발 지상 활주 ===');

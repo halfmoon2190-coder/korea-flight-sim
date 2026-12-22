@@ -144,7 +144,7 @@ export const bridgeTexture = () => once('bridge', () => {
 });
 
 /* ───────── 재질: 큰 얼룩(반복 무늬 완화) + 밤 투광등 빛 ───────── */
-const V_DECL = '#include <common>\nvarying vec2 vWp;', V_SET = '#include <begin_vertex>\nvWp = (modelMatrix * vec4(position, 1.0)).xz;';
+const V_DECL = '#include <common>\nvarying vec2 vWp;', V_SET = '#include <begin_vertex>\nvec4 wp0 = vec4(position, 1.0);\n#ifdef USE_INSTANCING\nwp0 = instanceMatrix * wp0;\n#endif\nvWp = (modelMatrix * wp0).xz;';
 /**
  * flood = { tex, box: Vector4(x0, z0, 1/w, 1/h), level: {value} } 이면 바닥에 투광등 빛을 더함
  */
