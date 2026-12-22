@@ -49,7 +49,7 @@ export class CameraRig {
     this.lookIdx = 0; this.look = { yaw: L.yaw, pitch: L.pitch };
     if (this.view === 'cockpit') { this.cam.fov = L.fov; this.cam.updateProjectionMatrix(); }
   }
-  /** Q (3D 조종석): 바깥 → 내 계기 확대 → 가운데 → 전체 */
+  /** Q (3D 조종석): 바깥 → 내 계기 확대 → 가운데 계기 → 레버 → 전체 */
   nextLook() {
     if (this.view !== 'cockpit') return null;
     const L = LOOKS[this.lookIdx = ((this.lookIdx || 0) + 1) % LOOKS.length];

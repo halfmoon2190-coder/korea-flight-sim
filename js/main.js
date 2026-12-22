@@ -22,6 +22,7 @@ import { defaultBrief, computeBrief, renderBrief, briefSummary, ChecklistPanel, 
 import { buildAircraftModel } from './view/model.js';
 import { CameraRig } from './view/camera.js';
 import { Cockpit } from './view/cockpit.js';
+import { CockpitControls } from './view/cockpitclick.js';
 import { Input, ACTIONS, saveSettings, defaultSettings } from './input.js';
 import { Instruments } from './ui/instruments.js';
 import { Audio } from './audio.js';
@@ -398,13 +399,7 @@ function handleAction(a) {
   switch (a) {
     case 'pause': paused = !paused; $('pauseLabel').hidden = !paused; audio.mute(paused); break;
     case 'view': toast('시점: ' + rig.next()); break;
-    case 'flapDown': case 'flapUp': {
-      const from = c.flapLever;
-      c.flapLever = clamp(from + (a === 'flapDown' ? 1 : -1), 0, 4);
-      if (c.flapLever === 1) ac.is1F = ac.wow || (from === 2 && ac.ias < 210);
-      if (from !== c.flapLever) toast('플랩 ' + (c.flapLever === 1 && ac.is1F ? '1+F' : AC.configs[c.flapLever].name));
-      break;
-    }
+    case 'flapDown': case 'flapUp': setFlap(c.flapLever + (a === 'flapDown' ? 1 : -1)); break;
     case 'gear':
       if (ac.wow && c.gearDown) { toast('지상에서는 기어를 올릴 수 없습니다'); break; }
       c.gearDown = !c.gearDown; toast(c.gearDown ? '랜딩기어 내림' : '랜딩기어 올림'); break;
@@ -431,6 +426,24 @@ function handleAction(a) {
     }
   }
 }
+
+/** 플랩 레버를 n단으로 (키보드 · 3D 조종석 공통) */
+function setFlap(n) {
+  const c = ac.ctl, from = c.flapLever;
+  c.flapLever = clamp(n, 0, 4);
+  if (c.flapLever === from) return;
+  if (c.flapLever === 1) ac.is1F = ac.wow || (from >= 2 && ac.ias < 210);
+  toast('플랩 ' + (c.flapLever === 1 && ac.is1F ? '1+F' : AC.configs[c.flapLever].name));
+}
+
+/* 3D 조종석 마우스 조작 */
+const cpCtl = new CockpitControls(cockpit, renderer.domElement, {
+  ac, ap, toast, setFlap, act: handleAction, fcu: fcuAction, ndRange: () => ndRange,
+  enabled: () => running && !modalOpen && !ac.crashed,
+  manual: () => { if (taxi.auto) { taxi.auto = false; toast('추력 레버 조작 — 자동 지상 활주 해제'); } },
+  click: () => audio.beep(1500, 0.02),
+});
+let cpHinted = false;
 
 let toastTimer = null;
 function toast(text, ms = 1800) {
@@ -628,6 +641,11 @@ function frame(now) {
   landLight.intensity = env.time !== 'night' || ac.gearPos <= 0.5 || !running || atGate ? 0 : ac.wow && ac.gs < 30 * KT ? 3e4 : 2.5e5;
   world.update(camera.position, ac.pos, frozen ? 0 : dt);
   tug.update(frozen ? 0 : dt * timeScale, ac, taxi, floodK);
+  if (use3d) {
+    cockpit.aim(rig.look);
+    if (running && !modalOpen && !cpHinted && !$('toast').classList.contains('on')) { cpHinted = true; toast('3D 조종석: 버튼 · 노브 · 레버에 마우스를 올리면 조작법이 보입니다', 4500); }
+  }
+  cpCtl.update(dt);
   renderView(use3d);
 
   const guide = computeGuide();
@@ -664,7 +682,7 @@ requestAnimationFrame(frame);
 
 // 디버그/테스트용
 window.__kfs = {
-  ac, rig, input, cockpit, inst, scene, camera, startFlight, handleAction, route, minimap, renderer, ap, rings,
+  ac, rig, input, cockpit, cpCtl, inst, scene, camera, startFlight, handleAction, route, minimap, renderer, ap, rings,
   get world() { return world; }, get korea() { return korea; },
   setScenario: (id) => { scenario = SCENARIOS.find(s => s.id === id); mode = 'practice'; },
   setRoute: (cfg) => { Object.assign(route, cfg); mode = 'route'; },

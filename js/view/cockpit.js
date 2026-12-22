@@ -23,7 +23,8 @@ function offset(poly, d) { const c = poly.reduce((a, p) => a.map((v, i) => v + p
 export const LOOKS = [
   { name: '바깥 보기', yaw: 0, pitch: -9, fov: 60 },
   { name: '내 계기 확대', yaw: 1.5, pitch: -30, fov: 33 },
-  { name: '가운데 계기 · 레버', yaw: -34, pitch: -35, fov: 52 },
+  { name: '가운데 계기', yaw: -34, pitch: -35, fov: 52 },
+  { name: '레버 · 주기 브레이크', yaw: -64, pitch: -58, fov: 46 },
   { name: '조종석 전체', yaw: -22, pitch: -15, fov: 82 },
 ];
 
@@ -33,7 +34,7 @@ export class Cockpit {
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera(60, 1, 0.05, 8);
     this.root = new THREE.Group(); this.root.visible = false; this.scene.add(this.root);
-    this.disp = {}; this.parts = {}; this.ready = false;
+    this.disp = {}; this.parts = {}; this.ready = false; this.hots = []; this.solid = [];
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x50565c, 1); this.sun = new THREE.DirectionalLight(0xffffff, 0); this.win = new THREE.DirectionalLight(0xdfeaff, 0.5);
     this.win.position.set(-0.2, 1, -0.55); this.scene.add(this.hemi, this.sun, this.win);
     this._v = new THREE.Vector3(); this._q = new THREE.Quaternion();
@@ -45,11 +46,12 @@ export class Cockpit {
     this.P = new Mesher(); this.T = { pos: [], nor: [], uv: [] };
     this.buildShell(); this.buildPanel(); this.buildPedestal(); this.buildSides(); this.buildOverhead();
     this.plain = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    this.root.add(new THREE.Mesh(this.P.geo(), this.plain));
+    const body = new THREE.Mesh(this.P.geo(), this.plain); this.root.add(body);
     const { map, glow } = cockpitAtlas(), g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.T.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.T.nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.T.uv, 2));
     this.tex = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0 });
-    this.root.add(new THREE.Mesh(g, this.tex));
+    const face = new THREE.Mesh(g, this.tex); this.root.add(face); this.solid = [body, face];
+    this.mark = new THREE.Mesh(ringGeo(), new THREE.MeshBasicMaterial({ color: 0x6fe0ff, transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide })); this.mark.visible = false; this.mark.renderOrder = 9; this.root.add(this.mark);
     for (const o of this.moving) { o.traverse(m => { if (m.isMesh && !m.material) m.material = this.plain; }); this.root.add(o); }
     this.P = this.T = null;
   }
@@ -61,6 +63,9 @@ export class Cockpit {
     const uv = [uvOf(r, x, y), uvOf(r, x + w, y), uvOf(r, x + w, y + h), uvOf(r, x, y + h)];
     for (const i of [0, 3, 1, 1, 3, 2]) { this.T.pos.push(...c[i]); this.T.nor.push(n.x, n.y, n.z); this.T.uv.push(...uv[i]); }
   }
+  /** 마우스로 누르는 곳: 면(행렬 · 폭 · 높이) 또는 움직이는 손잡이(그룹 · 위치 · 반지름) */
+  hot(id, m, w, h) { this.hots.push({ id, m, w, h }); }
+  grip(id, grip, off, r) { this.hots.push({ id, grip, off, r }); }
   /** 화면: 캔버스 + 재질 */
   screen(key, w, h, hz, draw, sig = null) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -150,6 +155,8 @@ export class Cockpit {
     gl.rotation.x = -0.2; this.gearAt = (t) => { gl.position.set(0.215, 0.09 - 0.1 * t, 0.012).applyMatrix4(pm); };
     const lamp = (list, col) => { const m = new THREE.MeshBasicMaterial({ color: col }); this.add(this.quads(list), m); return m; };
     this.parts.gearLamp = lamp([-1, 0, 1].map(i => [M(0.215 + i * 0.03, 0.238, 0.004), 0.022, 0.012]), 0x113311);
+    this.grip('gear', gl, [0, 0, 0.065], 0.028); this.hot('gear', M(0.215, 0.055, 0.003), 0.1, 0.18); this.hot('grav', M(0.215, -0.1, 0.003), 0.045, 0.045);
+    this.parts.abLamp = [1, 2, 3].map(n => { const x = 0.215 + (n - 2) * 0.036; this.hot('ab:' + n, M(x, 0.194, 0.003), 0.032, 0.034); return lamp([[M(x, 0.1876, 0.003), 0.014, 0.005]], 0x1a2420); });
     // 글레어실드: 창턱 모양을 따라가는 윗판 + 앞면
     const y = 1.3, zf = -15.42, F = WIN[0], S0 = WIN[1][0], far = [[-1.04, y + 0.02, S0[2]], [-0.96, y + 0.02, F[1][2]], [-0.05, y + 0.02, F[0][2]], [0.05, y + 0.02, F[0][2]], [0.96, y + 0.02, F[1][2]], [1.04, y + 0.02, S0[2]]];
     P.poly([[-1.08, y, zf], ...far, [1.08, y, zf]], C.glare, [1.25, 1.25, 0.8, 0.7, 0.7, 0.7, 0.7, 0.8].slice(0, 8));
@@ -162,6 +169,10 @@ export class Cockpit {
     P.box(0, fy0 + 0.004, zf + 0.004, 0.7, 0.092, 0.012, 0x4d5964);
     this.add(this.quads([[fm(0, 1.246, 0.007), 0.68, 0.085]]), this.screen('fcu', 1024, 128, 6, (d, x) => drawFCU(d.g, d.w, d.h, x.ap, x.dim), (x) => x.ap && JSON.stringify([x.dim, x.ap.fcu, x.ap.lat, x.ap.vert, x.ap.ap, x.ap.athr, x.ap.armed])));
     for (const i of [0, 1, 2, 3]) P.add(new THREE.CylinderGeometry(0.011, 0.013, 0.02, 14), new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(-0.34 + 0.68 * (0.09 + i * 0.16) + 0.045 * 0, 1.212, zf + 0.022), 0x22272b);
+    ['spd', 'hdg', 'alt', 'vs'].forEach((k, i) => this.hot('fcu:' + k, fm(-0.34 + 0.68 * (0.09 + i * 0.16), 1.242, 0.009), 0.103, 0.088));
+    ['ap', 'athr', 'loc', 'appr'].forEach((k, i) => this.hot('btn:' + k, fm(-0.34 + 0.68 * (0.71 + i * 0.075), 1.244, 0.009), 0.046, 0.056));
+    for (const s of [-1, 1]) { this.hot('btn:fd', fm(s * 0.53 + 0.06, 1.222, 0.004), 0.026, 0.03); this.hot('range', fm(s * 0.53 - 0.03, 1.226, 0.004), 0.046, 0.046); }
+    this.parts.fdLamp = lamp([-1, 1].map(s => [fm(s * 0.53 + 0.06, 1.2183, 0.005), 0.0125, 0.005]), 0x1a2420);
     this.parts.mw = lamp([-1, 1].map(s => [fm(s * 0.77, 1.26), 0.055, 0.021]), 0x330000); this.parts.mc = lamp([-1, 1].map(s => [fm(s * 0.77, 1.223), 0.055, 0.021]), 0x332200);
   }
 
@@ -180,6 +191,12 @@ export class Cockpit {
     this.parts.thr = [thr(-1), thr(1)];
     this.parts.flap = lever(0.166, 686, 0.1, (b, h) => b.box(0, h, 0, 0.05, 0.022, 0.03, 0xd9dddd)); this.parts.spd = lever(-0.164, 690, 0.1, (b, h) => b.box(0, h, 0, 0.045, 0.026, 0.045, 0x2a2f34));
     this.parts.flapZ = [Z(622), 0.032]; this.parts.spdZ = [Z(630), 0.11]; this.pedM = m;
+    for (const g of this.parts.thr) this.grip('thr', g, [0, 0.185, 0], 0.036);
+    this.grip('flap', this.parts.flap, [0, 0.11, 0], 0.03); this.grip('sb', this.parts.spd, [0, 0.113, 0], 0.03);
+    const X = (mm) => (mm - 230) / 1000;
+    for (const [a, mm] of [['thrToga', 372], ['thrMct', 421], ['thrCl', 482], ['thrIdle', 574], ['reverse', 612]]) this.hot('thr:' + a, flat(0, Z(mm)), 0.056, 0.034);
+    [0, 0.5, 1].forEach((v, i) => this.hot('sb:' + v, flat(X(32), Z(630 + i * 55)), 0.05, 0.04)); [0, 1, 2, 3, 4].forEach(i => this.hot('flap:' + i, flat(X(430), Z(622 + i * 32)), 0.05, 0.03));
+    this.hot('park', flat(0, Z(1000), 0.02), 0.1, 0.09);
     // 트림 휠 (추력 레버 양옆)
     const wh = this.parts.trim = this.mover(0, 0.0, Z(485), (b) => { for (const s of [-1, 1]) { b.add(new THREE.CylinderGeometry(0.115, 0.115, 0.022, 28), new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(s * 0.107, 0, 0), 0x1d2125); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; b.box(s * 0.107, Math.cos(a) * 0.108 - 0.008, Math.sin(a) * 0.108, 0.024, 0.016, 0.012, i ? 0xd6dadb : C.yellow); } } }, m); wh.position.y -= 0.075;
     this.parts.park = this.mover(0, 0.012, Z(1000), (b) => b.box(0, 0, 0, 0.022, 0.02, 0.075, 0xe3e6e6).add(new THREE.CylinderGeometry(0.022, 0.024, 0.014, 16), new THREE.Matrix4(), C.black), m);
@@ -194,6 +211,7 @@ export class Cockpit {
       this.tq(c, REG.side); P.poly([[a, y, z0], [a, y, z1], [a, 0.35, z1], [a, 0.35, z0]], C.panel, [0.8, 0.8, 0.35, 0.35]).poly([[a, y, z0], [b, y, z0], [b, 0.35, z0], [a, 0.35, z0]], C.panel, [0.7, 0.7, 0.35, 0.35]);
       const x = s * 1.0, z = -14.86; P.add(new THREE.CylinderGeometry(0.055, 0.065, 0.02, 20), new THREE.Matrix4().makeTranslation(x, y + 0.01, z), C.black).add(new THREE.CylinderGeometry(0.028, 0.045, 0.03, 16), new THREE.Matrix4().makeTranslation(x, y + 0.03, z), 0x2a2e33);
       const st = this.mover(x, y + 0.03, z, (m) => { m.add(new THREE.CylinderGeometry(0.013, 0.016, 0.07, 10), new THREE.Matrix4().makeTranslation(0, 0.035, 0), C.black).add(new THREE.CapsuleGeometry(0.021, 0.085, 4, 12), new THREE.Matrix4().makeRotationX(0.18).setPosition(0, 0.12, -0.004), 0x23272b).add(new THREE.SphereGeometry(0.027, 12, 8), new THREE.Matrix4().makeScale(1, 0.75, 1.15).setPosition(0, 0.178, -0.012), 0x2b3035).box(0.012, 0.194, -0.02, 0.012, 0.006, 0.012, 0xc42a22).box(0, 0.13, -0.034, 0.014, 0.03, 0.012, 0x3a4147); });
+      this.grip('stick', st, [0, 0.14, 0], 0.045);
       if (s < 0) { this.parts.stick = st; this.parts.tiller = this.mover(-0.95, y + 0.012, -15.12, (m) => m.add(new THREE.CylinderGeometry(0.04, 0.043, 0.022, 20), new THREE.Matrix4(), C.black).box(0, 0.011, 0, 0.02, 0.022, 0.075, 0x39424a).box(0, 0.033, -0.03, 0.006, 0.002, 0.014, 0xe8ecee)); }
     }
   }
@@ -239,6 +257,7 @@ export class Cockpit {
     p.trim.rotation.x = ac.ths * 9; p.park.rotation.y = c.parking ? 0 : 0.9;
     this.gearAt(this.gearT = (this.gearT ?? 1) + ((c.gearDown ? 1 : 0) - (this.gearT ?? 1)) * Math.min(1, dt * 8 + 0.02));
     p.gearLamp.color.setHex(ac.gearPos > 0.98 ? 0x30ff50 : ac.gearPos > 0.02 ? 0xff3020 : 0x113311);
+    p.abLamp.forEach((m, i) => m.color.setHex(c.autobrake === i + 1 ? (ac.abActive ? 0x30ff50 : 0x3fd4ff) : 0x1a2420)); p.fdLamp.color.setHex(ap.fd ? 0x3ce36b : 0x1a2420);
     const red = warnings.some(w => w.level === 'red'), amber = warnings.some(w => w.level === 'amber'), blink = Math.floor(now / 400) % 2 === 0;
     p.mw.color.setHex(red && blink ? 0xff2020 : 0x3a0d0d); p.mc.color.setHex(amber ? 0xffb000 : 0x3a2a08);
     // 조명: 하늘빛 + 앞 · 옆 창으로 드는 햇빛 + 밤 실내등
@@ -255,6 +274,8 @@ export class Cockpit {
     for (const d of first ? Object.values(this.disp) : best ? [best] : []) { if (d === this.disp.nd && !x.nd) continue; d.draw(d, x); if (d.sig) d.last = d.sig(x); d.t.needsUpdate = true; d.due = now + 1000 / d.hz; }
   }
 }
+/** 강조 테두리 (1×1 액자 모양) */
+function ringGeo() { const s = new THREE.Shape(), h = new THREE.Path(), a = 0.5, b = 0.44; s.moveTo(-a, -a); s.lineTo(a, -a); s.lineTo(a, a); s.lineTo(-a, a); h.moveTo(-b, -b); h.lineTo(-b, b); h.lineTo(b, b); h.lineTo(b, -b); s.holes.push(h); return new THREE.ShapeGeometry(s); }
 const WARM = new THREE.Color(0xffd9a8);
 
 /* 하부 ECAM: 바퀴 · 브레이크 · 연료 · 경고 */

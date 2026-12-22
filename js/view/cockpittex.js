@@ -101,7 +101,7 @@ function drawGlare(p) {
     for (const [i, t] of ['CSTR', 'WPT', 'VORD', 'NDB', 'ARPT'].entries()) p.btn(c - 125 + i * 34, 26, '', i === 4 ? '#3ce36b' : null, 17).text(t, c - 125 + i * 34, 43, 6);
     p.knob(c - 100, 70, 14, '', -0.6).knob(c - 30, 70, 14, '', 0.5).text('ROSE', c - 128, 60, 5.5).text('NAV', c - 72, 60, 5.5).text('RANGE', c - 62, 88, 5.5);
     p.rect(c + 60, 14, 84, 26, '#050607', 3).text('1013', c + 102, 27, 17, '#ffb000', 'center', '#ffb000').text('QNH', c + 60, 48, 6).knob(c + 102, 70, 15, '', 0);
-    p.btn(c + 60, 74, 'FD', '#3ce36b', 17).btn(c + 142, 74, 'LS', null, 17);
+    p.btn(c + 60, 74, 'FD', null, 17).btn(c + 142, 74, 'LS', null, 17);
   }
 }
 function drawOver(p) {

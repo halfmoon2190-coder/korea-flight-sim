@@ -180,3 +180,8 @@ table.bt tr.sum td { font-weight: 700; color: var(--accent); }
 #taxiPanel .tp-btns button { flex: 1; font-size: 12px; padding: 5px 4px; }
 #taxiPanel .tp-btns button.lit { box-shadow: inset 0 -3px 0 #3ce36b; color: #3ce36b; }
 .opt-row { flex-wrap: wrap; gap: 6px 16px; margin: 6px 0; font-size: 13px; }
+/* 3D 조종석 도움말 풍선 */
+#cpTip { position: fixed; z-index: 5; pointer-events: none; max-width: 300px; display: flex; flex-direction: column; gap: 2px; background: rgba(8,12,18,0.93); border: 1px solid #3a6478; border-radius: 8px; padding: 7px 10px; font-size: 13px; color: #e8eef3; }
+#cpTip[hidden] { display: none; }
+#cpTip span { color: #6fe0ff; }
+#cpTip small { color: #a9b7c3; line-height: 1.4; }
