@@ -93,7 +93,7 @@ export function buildRunway(def) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1, 1, 0], 2));
     g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
     g.setIndex([0, 2, 1, 0, 3, 2]);
-    const dm = new THREE.Mesh(g, m); dm.renderOrder = -3;
+    const dm = new THREE.Mesh(g, m); dm.renderOrder = -3; dm.receiveShadow = true;
     group.add(dm);
   }
 

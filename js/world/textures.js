@@ -70,6 +70,10 @@ export const asphaltTexture = () => once('asph', () => {
   grain(x, S, S, 30000, rnd, 120, 255, 0.28);
   x.strokeStyle = 'rgba(70,70,70,0.35)'; x.lineWidth = 1.5;      // 시공 이음 · 보수한 균열
   for (const p of [0.25, 0.75]) { x.beginPath(); x.moveTo(0, S * p); x.lineTo(S, S * p); x.stroke(); }
+  // 보수 포장 · 가로 이음매 (굴러갈 때 바닥이 지나가는 것이 보이게)
+  for (const [a, b, w, h, d] of [[0.08, 0.3, 0.13, 0.16, 1], [0.58, 0.05, 0.2, 0.12, 0], [0.4, 0.62, 0.1, 0.26, 1], [0.78, 0.8, 0.15, 0.13, 0]]) { x.fillStyle = d ? 'rgba(60,60,62,0.09)' : 'rgba(255,255,250,0.09)'; x.fillRect(a * S, b * S, w * S, h * S); x.strokeStyle = 'rgba(40,40,40,0.22)'; x.lineWidth = 1; x.strokeRect(a * S, b * S, w * S, h * S); }
+  x.strokeStyle = 'rgba(50,50,50,0.34)'; x.lineWidth = 2;
+  for (const p of [0.02, 0.52]) { x.beginPath(); x.moveTo(S * p, 0); x.lineTo(S * p, S); x.stroke(); }
   x.strokeStyle = 'rgba(45,45,45,0.35)'; x.lineWidth = 1.2;
   for (let i = 0; i < 5; i++) { let a = rnd() * S, b = rnd() * S; x.beginPath(); x.moveTo(a, b); for (let j = 0; j < 9; j++) { a += (rnd() - 0.5) * 40; b += rnd() * 22; x.lineTo(a, b); } x.stroke(); }
   return toTex(c);

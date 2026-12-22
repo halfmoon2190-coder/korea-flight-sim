@@ -27,6 +27,11 @@ function bakeAircraft() {
   });
   return baked = { body: body.geo(), paint: paint.geo(), glass: glass.geo() };
 }
+/** 그림자용 기체 한 덩어리 (위치만) */
+export function casterGeo() {
+  const b = bakeAircraft(), A = b.body.attributes.position.array, B = b.paint.attributes.position.array, p = new Float32Array(A.length + B.length);
+  p.set(A); p.set(B, A.length); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.computeVertexNormals(); return g;
+}
 /** 위에서 본 기체 윤곽 (바닥 그림자) */
 function silhouette() {
   const h = [[0, -16.4], [1.3, -14.5], [1.98, -10.5], [1.98, -2.6], [17, 4.7], [17, 6.2], [1.98, 4.2], [1.98, 13], [1.2, 16.4], [6.2, 19.1], [6.2, 20.5], [0.4, 20.4]];

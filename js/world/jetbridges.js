@@ -11,7 +11,7 @@ export function buildJetBridges(ap, quality) {
   { const u = box.attributes.uv, n = box.attributes.normal; for (let i = 0; i < u.count; i++) if (Math.abs(n.getY(i)) > 0.5) u.setXY(i, 0.03, 0.02); }   // 지붕 · 바닥은 단색
   const map = bridgeTexture(), mat = new THREE.MeshLambertMaterial({ map, emissive: 0xffe0b0, emissiveMap: map, emissiveIntensity: 0 });
   const mesh = new THREE.InstancedMesh(box, mat, nFix + list.length * PARTS);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.castShadow = quality !== 'low';
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), none = new THREE.Matrix4().makeScale(0, 0, 0);
   const put = (i, a, b, w, y0, h) => {
     const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz); if (L < 0.05) { mesh.setMatrixAt(i, none); return; }

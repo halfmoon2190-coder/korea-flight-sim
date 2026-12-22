@@ -150,7 +150,7 @@ export function buildAircraftModel(quality) {
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff3010 }));
   beacon.position.set(0, cy + R + 0.1, 0); root.add(beacon);
 
-  root.traverse(o => { if (o.isMesh) { o.castShadow = quality !== 'low'; } });
+  // 그림자는 groundfeel.js의 한 덩어리 모델이 대신 만듦
 
   // 밤 계류장 투광등 빛 (0~1): 재질마다 자기 색으로 약하게 밝힘
   const lam = new Set(); root.traverse(o => { if (o.isMesh && o.material.isMeshLambertMaterial) lam.add(o.material); });

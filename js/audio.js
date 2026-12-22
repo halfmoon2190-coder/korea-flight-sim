@@ -47,7 +47,7 @@ export class Audio {
     this.wind.connect(this.windLP).connect(this.windGain).connect(this.cabin);
     // 바퀴 굴림
     this.roll = mkNoise();
-    this.rollLP = ctx.createBiquadFilter(); this.rollLP.type = 'lowpass'; this.rollLP.frequency.value = 180;
+    this.rollLP = ctx.createBiquadFilter(); this.rollLP.type = 'lowpass'; this.rollLP.frequency.value = 260;
     this.rollGain = ctx.createGain(); this.rollGain.gain.value = 0;
     this.roll.connect(this.rollLP).connect(this.rollGain).connect(this.cabin);
   }
@@ -68,7 +68,9 @@ export class Audio {
     const v = ac.ias / 300;
     this.windLP.frequency.setTargetAtTime(300 + v * 1800, t, k);
     this.windGain.gain.setTargetAtTime(on ? Math.min(0.5, v * v * 0.6) * (1 + ac.gearPos * 0.3 + ac.sbPos * 0.4) : 0, t, k);
-    this.rollGain.gain.setTargetAtTime(on && ac.wow ? Math.min(0.5, ac.gs / 60) : 0, t, 0.05);
+    // 빠를수록 높고 크게 (노트북 스피커에서도 들리도록 250Hz 이상 포함)
+    this.rollLP.frequency.setTargetAtTime(260 + ac.gs * 9, t, 0.1);
+    this.rollGain.gain.setTargetAtTime(on && ac.wow && ac.gs > 0.3 ? Math.min(0.6, 0.06 + ac.gs / 75) : 0, t, 0.05);
 
     if (!on || !this.callouts) { this.lastRA = ac.raFt; return; }
     // 전파고도 콜아웃
@@ -109,6 +111,22 @@ export class Audio {
     o.frequency.value = freq; o.type = 'square'; gn.gain.value = 0.05;
     o.connect(gn).connect(this.master);
     o.start(); o.stop(this.ctx.currentTime + dur);
+  }
+
+  /** 바퀴 덜컹임: 세기 0~1 */
+  thump(k) {
+    if (!this.ctx || !this.enabled) return;
+    const c = this.ctx, t = c.currentTime; if (t - (this.lastThump || 0) < 0.09) return; this.lastThump = t;
+    this.burst(170 + k * 60, 0.9, 0.7 * k, 0.11);
+  }
+  /** 접지: 쿵 + 타이어 끌림 */
+  touchdown(k) { this.burst(150, 0.8, 0.9 * k, 0.3); this.burst(950, 2.5, 0.22 * k, 0.35); }
+  burst(freq, q, gain, dur) {
+    if (!this.ctx || !this.enabled || gain < 0.01) return;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.roll.buffer; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(this.cabin); s.start(t, Math.random()); s.stop(t + dur + 0.02);
   }
 
   mute(paused) { if (this.ctx) this.master.gain.setTargetAtTime(paused ? 0 : 0.6, this.ctx.currentTime, 0.05); }

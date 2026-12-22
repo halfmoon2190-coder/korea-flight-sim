@@ -40,8 +40,8 @@ export function createEnvironment(scene, quality) {
   if (q !== 'low') {
     sun.castShadow = true;
     sun.shadow.mapSize.set(q === 'high' ? 2048 : 1024, q === 'high' ? 2048 : 1024);
-    Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 10, far: 12000 });
-    sun.shadow.bias = -0.0005;
+    Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 2500, far: 3500 });
+    sun.shadow.bias = -0.00012;      // 깊이 범위 1000m × 0.00012 = 0.12m (범위가 넓으면 낮은 물체의 그림자가 사라짐)
     sun.shadow.normalBias = 0.05;
   }
   const sunDir = sun.position.clone().normalize();

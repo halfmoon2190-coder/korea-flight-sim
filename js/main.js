@@ -26,6 +26,7 @@ import { CockpitControls } from './view/cockpitclick.js';
 import { Input, ACTIONS, saveSettings, defaultSettings } from './input.js';
 import { Instruments } from './ui/instruments.js';
 import { Audio } from './audio.js';
+import { GroundFeel, SHAKE } from './view/groundfeel.js';
 import { SCENARIOS, WEIGHTS, ROUTE_STARTS, setupRoute, findRunwayEnd } from './scenarios.js';
 import { evaluateLanding } from './ui/landing.js';
 import { Taxi } from './ops/taxi.js';
@@ -59,6 +60,7 @@ const rwy = practice.runways[0];
 const ac = new Aircraft(world.groundAt);
 const model = buildAircraftModel(quality);
 scene.add(model.root);
+const feel = new GroundFeel(scene, quality !== 'low');
 const tug = new PushTug(scene); let floodK = 0;
 const rig = new CameraRig(camera, renderer.domElement);
 const cockpit = new Cockpit(quality);
@@ -176,6 +178,7 @@ function buildRouteMenu() {
   if (b.note) info += `<br>※ ${b.short}: ${b.note}`;
   $('routeInfo').innerHTML = info;
   $('optTraffic').value = store.get('traffic', 'normal');
+  $('optShake').value = store.get('shake', 'normal');
   $('optTaxiIn').checked = store.get('taxiIn', true);
   $('optCruiseFf').value = String(store.get('cruiseFf', 4));
   $('optTodLead').value = String(store.get('todLead', 5));
@@ -241,6 +244,7 @@ $('optGuide').onchange = (e) => { store.set('guide', e.target.checked); rings.en
 $('optFd').onchange = (e) => { store.set('fd', e.target.checked); ap.fd = e.target.checked; };
 $('opt3d').onchange = (e) => { cockpit3d = e.target.checked; store.set('cockpit3d_v2', cockpit3d); };
 $('optPanel').onchange = (e) => { panelSize = e.target.value; store.set('panelSize', panelSize); inst.scale = PANEL_SIZES[panelSize]; };
+$('optShake').onchange = (e) => { store.set('shake', e.target.value); };
 $('optTraffic').onchange = (e) => { store.set('traffic', e.target.value); };
 $('optTaxiIn').onchange = (e) => store.set('taxiIn', e.target.checked);
 $('optCruiseFf').onchange = (e) => store.set('cruiseFf', +e.target.value);
@@ -292,7 +296,7 @@ async function startFlight() {
   if (world.prime) world.prime(camera.position);
   if (mode === 'route') minimap.mode = Math.max(minimap.mode, 1);
   audio.enabled = store.get('sound', true); audio.callouts = store.get('callout', true);
-  audio.start(); audio.spoken.clear();
+  audio.start(); audio.spoken.clear(); feel.shake.reset();
   closeModal('menu');
   const title = mode === 'route' ? `${route.dep} → ${route.dest} · ${ROUTE_STARTS.find(s => s.id === route.start).title}` : scenario.title;
   toast(title + (route.start === 'gate' && mode === 'route' ? ` — 게이트 ${taxi.stand.name}. E: 푸시백 요청, J: 자동 지상 활주` : isTakeoff ? ' — N: 주기 브레이크 해제, 4: TOGA' : ''), 5000);
@@ -489,7 +493,7 @@ function processEvents() {
   }
   while (ac.events.length) {
     const e = ac.events.shift();
-    if (e.type === 'touchdown') pendingResult = { td: e.data, at: performance.now() + 2500 };
+    if (e.type === 'touchdown') { pendingResult = { td: e.data, at: performance.now() + 2500 }; feel.shake.touchdown(e.data.fpm); audio.touchdown(Math.min(1, 0.35 + Math.abs(e.data.fpm) / 500)); }
     if (e.type === 'tailstrike') { toast('⚠ 꼬리 접촉 (TAIL STRIKE)', 3000); }
     if (e.type === 'crash') {
       $('crashReason').textContent = e.reason;
@@ -580,6 +584,14 @@ function mcduInfo() {
   return { title: 'F-PLN SUMMARY', rows: [['FROM / TO', `${route.dep}/${route.dest}`], ['DEP RWY', route.depRwy], ['ARR RWY', route.destRwy], ['CRZ ALT', ap.plan ? `FL${String(Math.round(ap.plan.cruiseAlt / FT / 100)).padStart(3, '0')}` : '-----', '#3fd4ff'], ['VAPP', `${Math.round(speeds.vapp)} KT`, '#3fd4ff'], ['PHASE', monitor?.phase || '-', '#fff']] };
 }
 
+/** 노면 흔들림 · 덜컹 소리 (시간 가속 중에는 약하게) */
+function groundShake(dt) {
+  const r = world.runways.find(q => { const x = ac.pos.x - q.center.x, z = ac.pos.z - q.center.z; return Math.abs(x * q.dir.x + z * q.dir.z) < q.L / 2 + 60 && Math.abs(x * q.right.x + z * q.right.z) < q.W / 2 + 8; });
+  const push = taxi.active && taxi.stage === 'push', v = Math.min(ac.gs, 90) || (push ? 1 : 0);
+  feel.shake.step(dt, { v, wow: ac.wow, noseDown: ac.gearComp?.[0] > 0, onRunway: !!r, scale: SHAKE[store.get('shake', 'normal')] ?? 1 });
+  if (feel.shake.thump > 0.02) { audio.thump(feel.shake.thump); feel.shake.thump = 0; }
+}
+
 /* ───────── 메인 루프 ───────── */
 const DT = 1 / 120;
 let acc = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, warnT = 0, spT = 0, fcuT = 0;
@@ -628,6 +640,9 @@ function frame(now) {
   rig.setPanel3d(cockpit3d); cockpit.root.visible = use3d;
   model.update(ac, now / 1000);
   rig.update(ac, model, dt * (frozen ? 1 : timeScale));
+  feel.place(ac, rig.view);
+  if (!frozen) groundShake(dt);
+  if (rig.view === 'cockpit') feel.apply(camera);
   if (rig.view === 'tower') rig.towerPos.copy(world.towerFor(ac.pos));
   const camFt = camera.position.y / FT;
   env.update(camera, ac.pos, world.kind === 'korea' ? (quality === 'low' ? 40000 : 55000) : 34000, running && weather.inCloud(camFt));
@@ -683,6 +698,7 @@ requestAnimationFrame(frame);
 
 // 디버그/테스트용
 window.__kfs = {
+  feel, audio,
   ac, rig, input, cockpit, cpCtl, inst, scene, camera, startFlight, handleAction, route, minimap, renderer, ap, rings,
   get world() { return world; }, get korea() { return korea; },
   setScenario: (id) => { scenario = SCENARIOS.find(s => s.id === id); mode = 'practice'; },

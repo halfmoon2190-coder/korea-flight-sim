@@ -1,6 +1,7 @@
 // 헤드리스 비행 물리 검증:  node tools/simtest.js
 import { Aircraft } from '../js/sim/aircraft.js';
 import { KT, FT, NM, DEG } from '../js/sim/atmo.js';
+import { GroundShake } from '../js/view/groundfeel.js';
 
 const DT = 1 / 120;
 const fmt = (ac) =>
@@ -114,6 +115,17 @@ console.log('\n=== 4. 지상 활주 (틸러 조향) ===');
   run(ac, 10, (a) => { a.ctl.roll = 0.8; a.ctl.lever = a.gs < 6 ? 0.1 : 0; }, 2);
   check('저속 선회 가능 (10초간 헤딩 변화 > 30°)', Math.abs(((ac.heading - h0 + 540) % 360) - 180) > 30, `${h0.toFixed(0)} → ${ac.heading.toFixed(0)}`);
   check('추락 없음', !ac.crashed, ac.crashed || '');
+}
+
+/* 5. 노면 흔들림 (조종석 화면) */
+console.log('\n=== 5. 노면 흔들림 ===');
+{
+  const amp = (kt, wow) => { const g = new GroundShake(); let m = 0; for (let i = 0; i < 1200; i++) { const o = g.step(1 / 60, { v: kt * KT, wow, onRunway: kt > 30 }); if (i > 120) m = Math.max(m, Math.abs(o.pitch), Math.abs(o.roll), Math.abs(o.y) * 5); } return m; };
+  const [stop, taxi, fast, air] = [amp(0, true), amp(15, true), amp(130, true), amp(130, false)];
+  check('정지 · 공중에서는 흔들리지 않음', stop < 0.001 && air < 0.001, `${stop.toFixed(3)}° / ${air.toFixed(3)}°`);
+  check('지상에서는 흔들리되 1° 미만', taxi > 0.05 && fast > 0.1 && fast < 1 && taxi < 1, `15kt ${taxi.toFixed(2)}°, 130kt ${fast.toFixed(2)}°`);
+  const g = new GroundShake(); g.touchdown(250); let m = 0; for (let i = 0; i < 180; i++) { const o = g.step(1 / 60, { v: 0, wow: true }); m = Math.max(m, Math.abs(o.pitch)); }
+  check('접지 충격은 3초 안에 사라짐', m > 0.1 && Math.abs(g.out.pitch) < 0.01, `최대 ${m.toFixed(2)}°`);
 }
 
 console.log(failures ? `\n❌ 실패 ${failures}건` : '\n✅ 모든 검증 통과');
