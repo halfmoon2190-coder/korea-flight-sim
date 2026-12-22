@@ -61,7 +61,6 @@ scene.add(model.root);
 const tug = new PushTug(scene); let floodK = 0;
 const rig = new CameraRig(camera, renderer.domElement);
 const cockpit = new Cockpit(quality);
-scene.add(cockpit.root);
 let cockpit3d = store.get('cockpit3d_v2', false);
 const PANEL_SIZES = { large: 0.40, medium: 0.32, small: 0.25 };
 let panelSize = store.get('panelSize', 'medium');
@@ -377,7 +376,7 @@ function handleAction(a) {
     case 'checklist': if (running) clPanel.toggle(); return;
     case 'panelLook':
       if (!running) return;
-      if (cockpit3d && rig.view === 'cockpit') { const p = rig.togglePanelLook(); if (p !== false) toast(p ? '계기판 보기 (Q: 바깥 보기)' : '바깥 보기'); return; }
+      if (cockpit3d && rig.view === 'cockpit') { const p = rig.nextLook(); if (p) toast(`${p} (Q: 다음 시선)`, 1500); return; }
       { // 2D: 계기판 크기 순환 (크게 → 보통 → 작게 → 숨김)
         const order = ['large', 'medium', 'small', 'hidden'];
         const cur = inst.visible ? panelSize : 'hidden';
@@ -543,6 +542,31 @@ function steerHint(dt) {
     : '멈춰 있어 방향이 바뀌지 않습니다 — W로 추력을 살짝 올려 움직이면서 ← → 로 조향하세요' + (taxi.active ? ' (자동 활주: J)' : ''), 6000);
 }
 
+/* ───────── 화면 그리기: 계기판에 가려진 바깥 풍경은 계산하지 않음 ───────── */
+function renderView(use3d) {
+  const W = window.innerWidth, H = window.innerHeight;
+  if (use3d) {
+    cockpit.aim(rig.look);
+    const r = cockpit.windowRect(camera, W, H);
+    renderer.autoClear = false; renderer.setScissorTest(false); renderer.clear();
+    if (r) { renderer.setScissor(r.x, r.y, r.w, r.h); renderer.setScissorTest(true); renderer.render(scene, camera); renderer.setScissorTest(false); }
+    renderer.clearDepth(); renderer.render(cockpit.scene, cockpit.cam);
+    renderer.autoClear = true;
+    return;
+  }
+  // 2D 조종석: 불투명한 계기판 틀 위쪽만
+  const top = rig.view === 'cockpit' && inst.visible && inst.panelRect ? Math.ceil(inst.panelRect.y - 6) : H;
+  const cut = top > 0 && top < H;
+  if (cut) { renderer.setScissor(0, H - top, W, top); renderer.setScissorTest(true); }
+  renderer.render(scene, camera);
+  if (cut) renderer.setScissorTest(false);
+}
+/** MCDU 표시 (비행계획 요약) */
+function mcduInfo() {
+  if (mode !== 'route') return { title: 'PRACTICE', rows: [['WIND', windInfo() ? `${Math.round(windInfo().dir)}/${Math.round(windInfo().spd)}` : 'CALM']] };
+  return { title: 'F-PLN SUMMARY', rows: [['FROM / TO', `${route.dep}/${route.dest}`], ['DEP RWY', route.depRwy], ['ARR RWY', route.destRwy], ['CRZ ALT', ap.plan ? `FL${String(Math.round(ap.plan.cruiseAlt / FT / 100)).padStart(3, '0')}` : '-----', '#3fd4ff'], ['VAPP', `${Math.round(speeds.vapp)} KT`, '#3fd4ff'], ['PHASE', monitor?.phase || '-', '#fff']] };
+}
+
 /* ───────── 메인 루프 ───────── */
 const DT = 1 / 120;
 let acc = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, warnT = 0, spT = 0, fcuT = 0;
@@ -586,8 +610,9 @@ function frame(now) {
   model.root.position.copy(ac.pos);
   model.root.quaternion.copy(ac.q);
   // 3D 조종석: 렌더 전에 자세를 맞춰야 흔들림이 없음
-  cockpit.root.visible = cockpit3d && rig.view === 'cockpit';
-  cockpit.root.position.copy(ac.pos); cockpit.root.quaternion.copy(ac.q);
+  const use3d = cockpit3d && rig.view === 'cockpit';
+  if (use3d) cockpit.build();
+  rig.setPanel3d(cockpit3d); cockpit.root.visible = use3d;
   model.update(ac, now / 1000);
   rig.update(ac, model, dt * (frozen ? 1 : timeScale));
   if (rig.view === 'tower') rig.towerPos.copy(world.towerFor(ac.pos));
@@ -603,14 +628,13 @@ function frame(now) {
   landLight.intensity = env.time !== 'night' || ac.gearPos <= 0.5 || !running || atGate ? 0 : ac.wow && ac.gs < 30 * KT ? 3e4 : 2.5e5;
   world.update(camera.position, ac.pos, frozen ? 0 : dt);
   tug.update(frozen ? 0 : dt * timeScale, ac, taxi, floodK);
-  renderer.render(scene, camera);
+  renderView(use3d);
 
   const guide = computeGuide();
-  const use3d = cockpit3d && rig.view === 'cockpit';
   const ndCtx = running ? { world, plan: ap.plan, ap, range: ndRange, airports: ndAirports(), wind: windInfo() } : null;
   inst.draw(ac, { view: rig.view, guide, speeds, ap, nd: ndCtx, panel3d: use3d }, frozen ? 0 : dt);
   if (use3d) {
-    cockpit.update(ac, ap, inst, { guide, speeds, nd: ndCtx || { world, plan: null, ap, range: ndRange, airports: [] } }, lastWarnings, dt, env.time === 'night');
+    cockpit.update(ac, ap, inst, { guide, speeds, nd: ndCtx || { world, plan: null, ap, range: ndRange, airports: [] }, mcdu: mcduInfo() }, lastWarnings, dt, env);
   }
   rings.update(ac, ap.lastGuide ? ap.lastGuide.s : 0, running && !ac.crashed && !ac.wow);
   taxiGuide.update(taxi, dt);
@@ -640,7 +664,7 @@ requestAnimationFrame(frame);
 
 // 디버그/테스트용
 window.__kfs = {
-  ac, rig, input, startFlight, handleAction, route, minimap, renderer, ap, rings,
+  ac, rig, input, cockpit, inst, scene, camera, startFlight, handleAction, route, minimap, renderer, ap, rings,
   get world() { return world; }, get korea() { return korea; },
   setScenario: (id) => { scenario = SCENARIOS.find(s => s.id === id); mode = 'practice'; },
   setRoute: (cfg) => { Object.assign(route, cfg); mode = 'route'; },

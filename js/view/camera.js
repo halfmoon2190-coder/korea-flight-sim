@@ -1,6 +1,7 @@
 // 시점: 조종석 / 추적 / 외부(마우스 회전) / 관제탑
 import * as THREE from '../../vendor/three.module.min.js';
 import { AC } from '../sim/a320.js';
+import { LOOKS } from './cockpit.js';
 
 export const VIEWS = [
   { id: 'cockpit', name: '조종석' },
@@ -32,22 +33,28 @@ export class CameraRig {
       }
     });
     dom.addEventListener('pointerup', () => { this.drag = null; });
-    dom.addEventListener('dblclick', () => { this.look = { yaw: 0, pitch: -8 }; this.cam.fov = 62; this.cam.updateProjectionMatrix(); });
+    dom.addEventListener('dblclick', () => this.resetLook());
     dom.addEventListener('wheel', (e) => {
       if (this.view === 'orbit') this.orbit.dist = THREE.MathUtils.clamp(this.orbit.dist * (e.deltaY > 0 ? 1.1 : 0.9), 25, 600);
-      if (this.view === 'cockpit') this.cam.fov = THREE.MathUtils.clamp(this.cam.fov + (e.deltaY > 0 ? 3 : -3), 35, 85);
+      if (this.view === 'cockpit') this.cam.fov = THREE.MathUtils.clamp(this.cam.fov + (e.deltaY > 0 ? 3 : -3), 25, 85);
       this.cam.updateProjectionMatrix();
     }, { passive: true });
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  /** Q: 바깥 보기 ↔ 계기판 내려보기 */
-  togglePanelLook() {
-    if (this.view !== 'cockpit') return false;
-    const panel = this.look.pitch < -18;
-    this.look = panel ? { yaw: 0, pitch: -8 } : { yaw: -3, pitch: -27 };
-    this.cam.fov = panel ? 62 : 48; this.cam.updateProjectionMatrix();
-    return !panel;
+  /** 3D 조종석에서는 조금 더 내려다봄 (계기가 다 보이게) */
+  setPanel3d(on) { if (!!this.panel3d === !!on) return; this.panel3d = !!on; if (this.view === 'cockpit') this.resetLook(); }
+  resetLook() {
+    const L = this.panel3d ? LOOKS[0] : { yaw: 0, pitch: -8, fov: 62 };
+    this.lookIdx = 0; this.look = { yaw: L.yaw, pitch: L.pitch };
+    if (this.view === 'cockpit') { this.cam.fov = L.fov; this.cam.updateProjectionMatrix(); }
+  }
+  /** Q (3D 조종석): 바깥 → 내 계기 확대 → 가운데 → 전체 */
+  nextLook() {
+    if (this.view !== 'cockpit') return null;
+    const L = LOOKS[this.lookIdx = ((this.lookIdx || 0) + 1) % LOOKS.length];
+    this.look = { yaw: L.yaw, pitch: L.pitch }; this.cam.fov = L.fov; this.cam.updateProjectionMatrix();
+    return L.name;
   }
 
   next() {
@@ -58,8 +65,9 @@ export class CameraRig {
   set(id) {
     this.view = id;
     this.chasePos = null;
-    this.cam.fov = id === 'cockpit' ? 62 : 55;
-    this.cam.near = id === 'cockpit' ? 0.05 : 1.0;
+    this.cam.fov = id === 'cockpit' ? (this.panel3d ? LOOKS[0].fov : 62) : 55;
+    if (id === 'cockpit' && this.panel3d) { this.lookIdx = 0; this.look = { yaw: LOOKS[0].yaw, pitch: LOOKS[0].pitch }; }
+    this.cam.near = 1.0;
     this.cam.updateProjectionMatrix();
   }
 

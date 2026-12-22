@@ -2,6 +2,7 @@
 // 도색은 모두 가상. 배치 규칙은 ops/parking.js
 import * as THREE from '../../vendor/three.module.min.js';
 import { buildAircraftModel } from '../view/model.js';
+import { Mesher } from '../view/mesher.js';
 import { planParking, footprint, hits } from '../ops/parking.js';
 import { pointInRing } from './osmnet.js';
 import { pavementMaterial } from './textures.js';
@@ -11,34 +12,6 @@ const fwdOf = (h) => ({ x: Math.sin(h * rad), z: -Math.cos(h * rad) });
 const LIVERY = [0x1f5fae, 0xb8342c, 0x1d7a63, 0xd9822b, 0x4b3f8f, 0x2f3b4a, 0x2a9fc4, 0x8c2f55];
 /** 그래픽 설정별 공항당 최대 비행기 수 · 움직이는 차량 수 · 보이는 거리(m) */
 const LIMIT = { low: { planes: 24, cars: 4, far: 4500 }, medium: { planes: 60, cars: 12, far: 8000 }, high: { planes: 100, cars: 20, far: 12000 } };
-
-/* ───────── 모양 만들기 ───────── */
-class Mesher {
-  constructor() { this.pos = []; this.nor = []; this.col = []; }
-  add(geo, m, color) {
-    const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, n = g.attributes.normal;
-    const nm = new THREE.Matrix3().getNormalMatrix(m), v = new THREE.Vector3(), c = new THREE.Color(color), flip = m.determinant() < 0;
-    for (let t = 0; t < p.count; t += 3) for (const k of flip ? [0, 2, 1] : [0, 1, 2]) {
-      v.fromBufferAttribute(p, t + k).applyMatrix4(m); this.pos.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(n, t + k).applyMatrix3(nm).normalize(); this.nor.push(v.x, v.y, v.z);
-      this.col.push(c.r, c.g, c.b);
-    }
-    return this;
-  }
-  /** 상자: 가운데 x, 바닥 y, 가운데 z, 폭 · 높이 · 길이 */
-  box(x, y, z, w, h, l, color, rx = 0) {
-    const m = new THREE.Matrix4().makeRotationX(rx); m.setPosition(x, y + h / 2, z);
-    return this.add(new THREE.BoxGeometry(w, h, l), m, color);
-  }
-  wheels(zs, w, r = 0.45) { for (const z of zs) for (const s of [-1, 1]) this.box(s * (w / 2 - 0.15), 0, z, 0.35, r * 2, r * 2, 0x17181a); return this; }
-  geo() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    return g;
-  }
-}
 
 /** 조종하는 기체 모델을 단순화해 한 덩어리로 (기체 · 도색 · 창문) */
 let baked = null;
