@@ -1,5 +1,6 @@
 // 초보자 안내: 지금 상태를 보고 "다음에 할 일 하나"와 조종 방향을 쉬운 말로 정한다.
 // 그래픽 · DOM을 쓰지 않으므로 tools/coachtest.js에서 안내만 보고 비행하는 시험을 할 수 있다.
+import { routeStatus } from '../nav/reroute.js';
 import { AC, leverToN1 } from '../sim/a320.js';
 import { KT, FT, NM, DEG, clamp, wrap180, wrap360 } from '../sim/atmo.js';
 
@@ -14,7 +15,7 @@ const K = {
   up: ['↑', 'push'], down: ['↓', 'pull'], left: ['←', 'left'], right: ['→', 'right'],
   gear: ['G', 'gear'], flapD: ['F', 'flapDown'], flapU: ['R', 'flapUp'], ap: ['A', 'ap'], athr: ['Shift+A', 'athr'], appr: ['Shift+L', 'appr'],
   push: ['E', 'pushback'], taxi: ['J', 'autoTaxi'], park: ['N', 'parking'], brake: ['B', 'brake'], thrU: ['W', 'thrUp'], thrD: ['S', 'thrDown'],
-  idle: ['1'], cl: ['2'], toga: ['4'], ab: ['K', 'autobrake'], rev: ['T', 'reverse'], arm: ['Shift+/'], sb: ['/', 'spoiler'], fd: ['D'], ff: ['='],
+  idle: ['1'], cl: ['2'], toga: ['4'], ab: ['K', 'autobrake'], rev: ['T', 'reverse'], arm: ['Shift+/'], sb: ['/', 'spoiler'], fd: ['D'], ff: ['='], route: ['Y', 'reroute'],
 };
 
 /** 접근 중 알맞은 속도(kt): 자동비행의 관리 속도와 같은 기준 */
@@ -24,7 +25,7 @@ export function approachSpeed(sp, lever) {
 
 export class Coach {
   constructor() { this.reset(); }
-  reset() { this.skipped = new Set(); this.roll = null; this.step = null; this.fly = null; this.flyT = 0; this.flyNext = null; this.gd = 0; this.lastG = null; this.gaAdvice = this.high = false; }
+  reset() { this.skipped = new Set(); this.roll = null; this.step = null; this.fly = null; this.flyT = 0; this.flyNext = null; this.gd = 0; this.lastG = null; this.gaAdvice = this.high = false; this.offT = 0; }
   skip() { if (this.step) this.skipped.add(this.step.id); }
 
   /**
@@ -33,6 +34,7 @@ export class Coach {
    *  tone: do 할 일 · wait 기다림 · now 바로 지금 · warn 위험 · good 잘됨
    */
   update(dt, x) {
+    this.dt = dt;
     const out = x.ac.wow ? (x.flown ? this.landed(x) : this.departure(x)) : this.airborne(x);
     this.step = this.warning(x) || out;
     // 비행경로각이 변하는 빠르기 (놓아야 할 때를 미리 알려 주기 위해)
@@ -132,6 +134,10 @@ export class Coach {
     if (powered && ac.raFt > 1500) return { id: 'thrCl', tone: 'do', title: '추력 레버를 CL로 내리세요', text: '이륙용 최대 추력을 상승용으로 줄입니다. 이때부터 추력은 자동으로 조절됩니다.', keys: [K.cl], run: (A) => A.act('thrCl'), hl: 'sys.lever' };
     if (powered) return { id: 'initClimb', tone: 'wait', title: '상승 중입니다', text: '1,500 ft가 되면 추력을 줄입니다.', keys: [], bar: { v: ac.raFt, from: 0, to: 1500, label: `${Math.round(ac.raFt)} / 1,500 ft` }, hl: 'pfd.alt' };
 
+    // 경로에서 벗어남 · 지나침 · 너무 높음
+    const lost = this.lost(x); if (lost) return lost;
+    if (ac.ctl.gearDown && !final && !inApp && d > 20 && ac.raFt > 2500) return { id: 'gearUp', tone: 'do', title: '바퀴를 올리세요', text: '착륙까지 아직 멉니다. 바퀴를 내린 채로는 느리고 연료도 많이 씁니다.', keys: [K.gear], run: (A) => { if (c.gearDown) A.act('gear'); }, hl: 'sys.gear' };
+
     // 오토파일럿은 켰는데 추력이 최소: 그대로 두면 느려지다 가라앉음
     if (ap.ap && ac.raFt > 200 && c.lever < 0.05 && ap.vert !== 'FLARE') return { id: 'thrUp', tone: ac.ias < sp.vls(c.flapLever, ac.is1F) ? 'warn' : 'do', title: '추력 레버를 CL로 올리세요', text: '추력이 최소라 속도가 점점 줄어듭니다. 레버를 CL에 두면 자동 추력(A/THR)이 속도를 맞춥니다.', keys: [K.cl], run: (A) => A.act('thrCl'), hl: 'sys.lever' };
     if (ap.ap && inApp && ac.raFt > 200) {
@@ -162,7 +168,7 @@ export class Coach {
     if (!ap.ap) {
       const s = this.todo(!ap.failed && ac.raFt > 300 && !final, 'ap2', '오토파일럿을 켜면 쉽습니다', '한 번에 자동비행 · 자동 추력 · 경로 따라가기를 켭니다. 직접 조종하려면 건너뛰세요.',
         { keys: [K.ap], run: (A) => autoOn(A, x), runLabel: '자동비행 켜기', hl: '#bAp' });
-      return s || { id: 'manual', tone: 'wait', title: '직접 조종 중입니다', text: ap.fd && ap.cmd.active ? '자세계의 초록 십자 막대에 노란 기호를 맞추면 경로를 따라갑니다.' : '키를 놓으면 지금 자세가 유지됩니다. ND(지도)의 초록 선이 계획 경로입니다.', keys: [], hl: 'pfd.att' };
+      return s || { id: 'manual', tone: 'wait', title: '직접 조종 중입니다', text: ap.fd && ap.cmd.active ? '자세계의 초록 십자 막대에 노란 기호를 맞추면 경로를 따라갑니다.' : '키를 놓으면 지금 자세가 유지됩니다. ND(지도)의 초록 선이 계획 경로입니다. Y 키를 누르면 지금 위치에서 새 경로를 만듭니다.', keys: [], hl: 'pfd.att' };
     }
     if (Math.abs(upAlt) > 300 && (ap.vert === 'ALT' || ap.vert === 'V/S' && ap.fcu.vs * upAlt <= 0)) {
       const s = this.todo(true, 'altPush', upAlt > 0 ? '상승을 시작하세요' : '강하를 시작하세요', `목표 고도는 ${ap.fcu.alt.toLocaleString()} ft입니다. ALT 칸의 [누름]을 클릭하면 그 고도로 갑니다.`, { keys: [['ALT 누름']], run: (A) => A.fcu('altPush'), hl: '#fcu [data-f="altPush"]' });
@@ -175,6 +181,21 @@ export class Coach {
       return { id: 'cruise', tone: 'wait', title: '순항 중입니다', text: `강하 시작까지 약 ${min < 1.5 ? '1' : Math.round(min)}분 남았습니다.` + ffText + (x.ff.scale > 1 ? ' 강하 전에 정상 속도로 돌아옵니다.' : ''), hl: null, ...ffx };
     }
     return { id: 'descent', tone: 'wait', title: vsf < -400 ? '자동으로 강하 중입니다' : '도착 공항으로 가는 중입니다', text: `활주로까지 ${Math.round(d)} NM 남았습니다. 25 NM 안에 들어오면 착륙 준비를 시작합니다.` + ffText, hl: 'nd.map', ...ffx };
+  }
+
+  /** 경로 이탈: 원하면 지금 위치에서 새 경로를 만듦 (건너뛰면 다시 경로에 돌아올 때까지 묻지 않음) */
+  lost(x) {
+    const { ac, ap } = x, dt = this.dt || 0;
+    const s = this.roll ? null : routeStatus(ac, ap);
+    if (!s) { this.offT = 0; for (const w of ['off', 'high', 'past']) this.skipped.delete('route_' + w); return null; }
+    if ((this.offT += dt) < (s.why === 'off' ? 15 : 5)) return null;
+    const T = {
+      off: [`경로에서 ${Math.round(s.nm)} NM 벗어났습니다`, '자유롭게 날아도 괜찮습니다. 목적지로 가고 싶으면 지금 위치에서 새 경로를 만드세요.'],
+      high: ['이대로 내려가기에는 너무 높습니다', '활주로까지 남은 거리가 짧습니다. 돌아서 천천히 내려오는 새 경로를 만드세요.'],
+      blocked: [`${ap.app.end.name} 활주로 앞에 산이 있습니다`, '이 방향으로는 자동착륙을 할 수 없습니다. 활주로 반대쪽에서 내리는 새 경로를 만드세요.'],
+      past: ['목적지 활주로를 지나쳤습니다', '다시 돌아와 착륙할 수 있는 새 경로를 만드세요.'],
+    }[s.why];
+    return this.todo(true, 'route_' + s.why, T[0], T[1] + ' 아래 버튼을 누르면 자동비행까지 켭니다.', { keys: [K.route], run: (A) => { autoOn(A, x); A.act('reroute'); }, runLabel: '새 경로로 가기', hl: 'nd.map' });
   }
 
   /* ───────── 접근 · 착륙 ───────── */
@@ -202,7 +223,7 @@ export class Coach {
     // 활공경로를 놓침: 너무 높은 채 활주로에 다가감 (자동비행도 위에서는 경로를 잡지 못함)
     const far = -ap.loc.u / NM;
     if (this.high && far > 2 && ap.loc.gsDev < 1 || dPlan > 9 || ['G/S*', 'G/S', 'LAND'].includes(ap.vert)) this.high = false;
-    else if (final && ra > 400 && (inApp || !ap.ap) && (far < 0.5 || far < 5 && ap.loc.gsDev > (ap.ap ? 1.5 : 3))) this.high = true;
+    else if (final && ra > 400 && ra < 4500 && (inApp || !ap.ap) && (far < 0.5 || far < 5 && ap.loc.gsDev > (ap.ap ? 1.5 : 3))) this.high = true;
     if (this.high) return this.goAround('활주로가 가까운데 너무 높습니다. 한 바퀴 돌아 다시 접근합니다.', ap.ap);
     // 바퀴 · 플랩: 가까워지는 순서대로
     if (!c.gearDown && (d < GEAR_AT && lv >= 2 || d < 6) && ac.ias < AC.vle) return { id: 'gearDn', tone: 'do', title: '바퀴를 내리세요', text: '착륙할 준비를 합니다. 공기 저항이 커져 속도도 줄어듭니다.', keys: [K.gear], run: (A) => { if (!c.gearDown) A.act('gear'); }, hl: 'sys.gear', alt };

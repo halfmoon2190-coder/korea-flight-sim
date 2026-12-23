@@ -78,7 +78,7 @@ export class Input {
   keyPress(code, shift) {
     const m = {
       KeyF: 'flapDown', KeyR: 'flapUp', KeyG: 'gear', KeyV: 'view', KeyT: 'reverse',
-      Enter: 'coachDo', KeyO: 'coachMode', KeyP: 'pause', KeyN: 'parking',
+      Enter: 'coachDo', KeyO: 'coachMode', KeyY: 'reroute', KeyP: 'pause', KeyN: 'parking',
       Digit1: 'thrIdle', Digit2: 'thrCl', Digit3: 'thrMct', Digit4: 'thrToga',
       Escape: 'menu', KeyH: 'help', KeyI: 'hud', KeyM: 'map',
       Equal: 'timeUp', NumpadAdd: 'timeUp', Minus: 'timeDown', NumpadSubtract: 'timeDown',

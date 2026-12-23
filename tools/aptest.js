@@ -190,39 +190,10 @@ console.log('\n=== 2c. 측풍 15kt(돌풍) 자동착륙 · 엔진 고장 이륙 
 /* 3. 실제 노선 (지형 포함): RKSI 33L → RKPK 36L */
 if (process.argv.includes('--route')) {
   console.log('\n=== 3. 노선 비행 RKSI 33L → RKPK 36L (FMS · AP · 자동착륙) ===');
-  const { PNG } = await import('pngjs');
-  const { Terrain } = await import('../js/world/terrain.js');
-  const { AIRPORTS } = await import('../js/geo/airports.js');
-  const { toWorld } = await import('../js/geo/proj.js');
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-  const meta = JSON.parse(fs.readFileSync(path.join(root, 'data/terrain/meta.json')));
-  const grids = meta.grids.map(g => {
-    const png = PNG.sync.read(fs.readFileSync(path.join(root, 'data/terrain', g.file)));
-    const data = new Float32Array(png.width * png.height);
-    for (let i = 0; i < data.length; i++) data[i] = (png.data[i * 4] * 256 + png.data[i * 4 + 1]) / meta.scale - meta.offset;
-    return { ...g, data };
-  });
-  const aps = AIRPORTS.map(a => {
-    const elev = a.elevFt * FT;
-    const runways = a.runways.map(r => {
-      const A = toWorld(...r.a), B = toWorld(...r.b), L = Math.hypot(B.x - A.x, B.z - A.z);
-      const dir = { x: (B.x - A.x) / L, z: (B.z - A.z) / L };
-      return { ...r, A, B, dir, center: { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }, hdg: (Math.atan2(dir.x, -dir.z) / DEG + 360) % 360, L: r.lenFt * FT, W: r.widFt * FT };
-    });
-    const terminals = a.terminals.map(t => { const r = runways.find(x => x.le === t.ref); const rt = { x: -r.dir.z, z: r.dir.x }; return { ...t, center: { x: r.center.x + r.dir.x * t.u + rt.x * t.v, z: r.center.z + r.dir.z * t.u + rt.z * t.v }, dir: r.dir, rt }; });
-    return { ...a, geo: { elev, runways, terminals } };
-  });
-  const terrain = new Terrain({ grids }, aps);
-  const world = { groundAt: (x, z) => terrain.groundAt(x, z) };
-  const rwyOf = (icao, name) => {
-    const a = aps.find(x => x.icao === icao);
-    for (const r of a.geo.runways) {
-      const o = makeRunway({ x: r.center.x, z: r.center.z, hdg: r.hdg, length: r.L, width: r.W, names: [r.le, r.he], elev: a.geo.elev });
-      for (const e of o.ends) if (e.name === name) return { rwy: o, end: e };
-    }
-  };
+  const { koreaWorld } = await import('./testlib.js');
+  const { world, rwyOf } = await koreaWorld();
   const dep = rwyOf('RKSI', '33L'), dst = rwyOf('RKPK', '36L');
-  const ac = new Aircraft(world.groundAt); ac.isWater = (x, z) => terrain.isWater(x, z);
+  const ac = new Aircraft(world.groundAt); ac.isWater = (x, z) => world.isWater(x, z);
   const ap = new Autopilot(ac);
   const p0 = dep.end.thr.clone().addScaledVector(dep.end.dir, 70);
   ac.placeOnGround(p0.x, p0.z, dep.end.hdg);

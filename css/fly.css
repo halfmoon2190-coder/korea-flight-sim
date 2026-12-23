@@ -100,6 +100,7 @@ table.keys td:first-child { font-family: ui-monospace, Consolas, monospace; whit
   padding: 6px 10px; font: 13px/1.5 ui-monospace, Consolas, monospace; color: #e6edf3; }
 #navBox b { color: #ff4fe0; }
 #assist #ffBtn.on { background: rgba(255,176,0,.95); border-color: #ffb000; color: #1a1000; font-weight: 800; }
+#assist #rrBtn { border-color: #ff4fe0; color: #ffd0f8; font-weight: 700; }
 #assist #ffBtn.dim { opacity: .55; }
 #assist #coachBtn.on { box-shadow: inset 0 -3px 0 #3ce36b; }
 

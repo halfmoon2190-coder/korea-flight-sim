@@ -24,8 +24,9 @@ export class FlightPlan {
   /**
    * world: 월드 (groundAt 필요), end: 도착 활주로 끝 {thr, dir, hdg, name}
    * start: {x, z, alt} 시작점(출발 활주로 시단 또는 현재 위치), depEnd: 출발 활주로 끝(선택)
+   * via: 접근 시작점(IAF) 전에 들를 지점 [{name, x, z}] — 주면 BASE를 자동으로 넣지 않음. iafAlt: 미리 계산한 접근 고도
    */
-  constructor(world, { start, depEnd, end, destName, cruiseAlt }) {
+  constructor(world, { start, depEnd, end, destName, cruiseAlt, via = null, iafAlt: iafAlt0 = null }) {
     this.end = end;
     this.destName = destName || '';
     const elevD = end.thr.y;
@@ -43,14 +44,13 @@ export class FlightPlan {
       return { x: end.thr.x - end.dir.x * d + rt.x * lat, z: end.thr.z - end.dir.z * d + rt.z * lat };
     };
     const iaf = at(12 * NM);
-    let iafAlt = elevD + 3000 * FT;
-    iafAlt = Math.max(iafAlt, maxTerrain(world, iaf.x, iaf.z, 5 * NM) + 1000 * FT);
-    iafAlt = Math.ceil(iafAlt / (100 * FT)) * 100 * FT;
+    let iafAlt = iafAlt0 ?? Math.ceil(Math.max(elevD + 3000 * FT, maxTerrain(world, iaf.x, iaf.z, 5 * NM) + 1000 * FT) / (100 * FT)) * 100 * FT;
     // 진입 각도가 크면 기저(BASE) 경유지 추가
     const cIn = crsOf(from.x, from.z, iaf.x, iaf.z);
     const diff = wrap180(end.hdg - cIn);
     const distToIaf = Math.hypot(iaf.x - from.x, iaf.z - from.z);
-    if (Math.abs(diff) > 60 && distToIaf > 3 * NM) {
+    if (via) for (const v of via) wps.push({ alt: null, kind: 'enr', ...v });
+    else if (Math.abs(diff) > 60 && distToIaf > 3 * NM) {
       const rt = { x: -end.dir.z, z: end.dir.x };
       const side = Math.sign((from.x - end.thr.x) * rt.x + (from.z - end.thr.z) * rt.z) || 1;
       const b = at(17 * NM, side * 7 * NM);

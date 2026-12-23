@@ -33,6 +33,7 @@ import { Taxi } from './ops/taxi.js';
 import { PushTug } from './world/traffic.js';
 import { TaxiGuide, drawTaxiMap } from './view/taxiguide.js';
 import { Coach } from './ops/coach.js';
+import { applyReroute, glideBlocked, routeStatus } from './nav/reroute.js';
 import { CoachUI } from './ui/coachui.js';
 import { explain, hitRegion } from './ui/explain.js';
 
@@ -410,6 +411,7 @@ function handleAction(a) {
   if (fcuAction(a)) return;
   switch (a) {
     case 'pause': paused = !paused; $('pauseLabel').hidden = !paused; audio.mute(paused); break;
+    case 'reroute': reroute(); break;
     case 'view': toast('시점: ' + rig.next()); break;
     case 'flapDown': case 'flapUp': setFlap(c.flapLever + (a === 'flapDown' ? 1 : -1)); break;
     case 'gear':
@@ -782,6 +784,7 @@ function nearRunway(x, z) {
   return false;
 }
 function updateNav() {
+  updateReroute();
   const box = $('navBox'), fb = $('ffBtn');
   fb.classList.toggle('on', timeScale > 1); fb.classList.toggle('dim', timeScale <= 1 && !(running && timeAccelAllowed()));
   fb.textContent = timeScale > 1 ? `⏩ ${timeScale}배` + (autoFf.on ? ` 자동 · 강하까지 ${Math.max(0, Math.round(autoFf.tSec / 60))}분` : '') : '⏩ 빨리 감기';
@@ -789,14 +792,16 @@ function updateNav() {
   const nv = korea.nav(ac.pos, route.dest);
   const brg = Math.round(trueToMag(nv.brgTrue));
   const gs = Math.max(ac.gs / KT, 1);
-  const ete = nv.distNm / gs * 60;
+  // 계획 경로 위에 있으면(또는 자동비행이 따라가는 중이면) 경로를 따라 남은 거리와 강하 지점, 벗어나 있으면 직선거리 기준
+  const g = ap.lastGuide, on = !ac.wow && g && g.i <= ap.plan.rwyIdx && (Math.abs(g.xte) < 5 * 1852 || ap.ap && ap.lat === 'NAV'), dist = on ? g.toRwy / 1852 : nv.distNm, left = on ? ap.plan.todDistance(g.s) / 1852 : 0;
+  const ete = dist / gs * 60;
   const tod = Math.max(0, (ac.altFt - nv.ap.elevFt - 3000) / 1000 * 3 + 10);   // 3NM/1000ft 강하 + 10NM
   box.hidden = false;
   box.style.top = '90px'; box.style.right = '10px'; box.style.left = 'auto';
   box.innerHTML = `목적지 <b>${nv.ap.short} ${nv.ap.icao}</b> · RWY ${route.destRwy}<br>` +
     `거리 <b>${nv.distNm.toFixed(0)} NM</b> · 방위 <b>${String(brg).padStart(3, '0')}°</b> (현재 ${String(Math.round(ac.dispHeading)).padStart(3, '0')}°)<br>` +
-    `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'} · 강하 시작 약 ${Math.round(tod)} NM 전` +
-    (nv.distNm < tod && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : '');
+    `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'}` + (on ? ` · 경로로 ${Math.round(dist)} NM` + (left > 0 ? ` · 강하까지 ${Math.round(left)} NM` : '') : ` · 강하 시작 약 ${Math.round(tod)} NM 전`) +
+    ((on ? left <= 0 && ac.pos.y - 2.9 > ap.plan.profileAlt(g.s) + 1500 * FT : nv.distNm < tod) && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : '');
 }
 
 /* ───────── 3단계: 자동비행 ───────── */
@@ -817,6 +822,7 @@ function setupAutoflight() {
     destName = 'TRNG';
   }
   if (mode === 'route' && briefRes && route.start !== 'cruise') cruiseAlt = briefRes.cruiseFt * FT;
+  dst.end.blocked = glideBlocked(world, dst.end);
   const plan = new FlightPlan(world, { start: { x: ac.pos.x, z: ac.pos.z, alt: ac.pos.y - 2.9 }, depEnd, end: dst.end, destName, cruiseAlt });
   ap.plan = plan; ap.app = dst;
   rings.setPlan(plan);
@@ -831,6 +837,33 @@ function setupAutoflight() {
     ap.fcu.alt = Math.round(ac.altFt / 100) * 100;
     toast('AP1 · A/THR 켜진 상태로 순항 중 — ND의 T/D에서 강하하세요', 4000);
   }
+}
+
+/** 지금 위치에서 목적지까지 새 경로 (Y 키 · 안내 창 · 화면 위 버튼) */
+function reroute() {
+  if (ac.wow || ac.raFt < 1000) { toast('땅에서 1,000 ft 이상 올라간 뒤에 새 경로를 만들 수 있습니다', 3000); return; }
+  if (!ap.app?.end.blocked && ap.loc && ap.loc.u < 0 && ap.loc.hdgDiff < 30 && Math.abs(ap.loc.locDev) < 3 && ac.raFt < 2500) { toast('착륙 접근 중입니다. 다시 접근하려면 4 키(TOGA)로 복행하세요', 3500); return; }
+  const was = ap.app?.end.name, plan = applyReroute(world, ac, ap);
+  if (!plan) { toast('여기서는 새 경로를 만들지 못했습니다. 조금 더 올라가거나 방향을 바꾼 뒤 다시 눌러 주세요', 5000); return; }
+  rings.setPlan(plan);
+  const end = ap.app.end, ft = Math.round(plan.cruiseAlt / FT / 100) * 100;
+  end.blocked = glideBlocked(world, end);
+  if (monitor) { monitor.c.landRwy = ap.app; monitor.c.cruiseFt = ft; monitor.gates = {}; }
+  if (mode === 'route') route.destRwy = end.name;
+  atc.reroute(ft, Math.round(plan.iafAlt / FT / 100) * 100, end.name);
+  if (autoFf.on) timeScale = 1;
+  Object.assign(autoFf, { on: false, suppressed: false, done: false, armed: false });
+  toast(`새 경로: 활주로 ${end.name}까지 ${Math.round(plan.totalToRwy / 1852)} NM, 고도 ${ft.toLocaleString()} ft` + (was !== end.name ? ` · ${was} 앞에 산이 있어 반대쪽 ${end.name}로 바꿨습니다` : '') + (ap.ap ? '' : ' · A 키로 오토파일럿을 켜면 따라갑니다'), 7000);
+  updateNav();
+}
+let rrNoted = '';
+/** 경로 이탈 버튼과 알림 (단계 안내를 꺼 두었을 때도) */
+function updateReroute() {
+  const s = running && !ac.crashed ? routeStatus(ac, ap) : null;
+  $('rrBtn').hidden = !s;
+  const k = s ? s.why : '';
+  if (k && k !== rrNoted && coachUi.level !== 'full') toast({ off: '계획 경로에서 벗어났습니다', high: '이대로 내려가기에는 너무 높습니다', past: '목적지 활주로를 지나쳤습니다', blocked: `${ap.app.end.name} 활주로 앞에 산이 있어 자동착륙을 할 수 없습니다` }[k] + ' — Y 키: 새 경로 만들기', 5000);
+  if (k || !ap.lastGuide || Math.abs(ap.lastGuide.xte) < 3 * 1852) rrNoted = k;
 }
 
 function ndAirports() {

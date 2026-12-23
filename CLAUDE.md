@@ -82,6 +82,12 @@
   - `js/ui/explain.js`: 계기 구역 표(한 변 비율)와 한글 설명 · FMA 약어 풀이 · FCU 버튼 설명. **instruments.js · nd.js 배치를 바꾸면 `REGIONS`도 맞출 것**
   - 3D 조종석은 `cockpit.hot('scr:pfd'…)` 화면 구역으로 같은 설명을 `#cpTip`에 표시(클릭 대상 아님)
   - `tools/coachtest.js`: 안내에 나온 키만 누르는 가상의 초보자가 이륙 · 자동/직접 착륙 · 복행을 끝내는지 검사(-v 로 과정 출력). 안내 문구나 조건을 바꾸면 반드시 실행
+- 새 경로 만들기(2026-12, 사용자 승인 A안): 직접 조종으로 경로를 벗어나도 감점 없음. Y 키 · 안내 창 · 화면 위 `#rrBtn`(필요할 때만 보임)으로 지금 위치에서 다시 만듦
+  - `js/nav/reroute.js`(그래픽 없음): `makeReroute()` 짧은 후보부터 `tryPlan()`으로 간단히 날려 봄(선회 반경 · 강하 거리 · 산 1,000ft · 지도 범위) → 첫 통과안. 너무 높거나 지나쳤으면 TURN 지점으로 돌아 나감
+  - `applyReroute()`는 AP · FCU 고도까지 맞춤. `routeStatus()` = off(5NM, NAV 중 20NM) · high · past · blocked. 새 경로 직후 4분은 off를 알리지 않음
+  - `glideBlocked()`: 김해 18L/18R은 3° 접근로가 산에 막혀 자동착륙하면 추락(기존 문제) → 40NM 전에 알리고 새 경로는 반대쪽 36으로 바꿈
+  - main.js `reroute()`가 관제(`atc.reroute`) · 감시 · 순항 빨리 감기 · `route.destRwy`까지 갱신. navBox는 경로 위에서는 경로 거리 기준
+  - 승인 안 된 후속안(B): 가까운 다른 공항으로 목적지 변경
 - 빨리 감기 버튼 `#ffBtn`(2→4→8배→정상). `=`/`-` 키 · 순항 자동 빨리 감기와 같은 `timeScale` 사용. 할 일이 생기면 정상 속도로 돌아옴
 - 화면 위 알림은 `#topStack`에 쌓임(경고 → 큰 신호 → 방향 힌트 → toast). 지형 경고는 이륙 후 6초간, 상승 중 저고도에서는 여유를 줄여 오경보 방지
 
@@ -99,6 +105,7 @@ node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→
 node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항, OSM 자료 사용)
 node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
 node tools/coachtest.js        # 초보자 안내대로 비행하면 착륙까지 되는지
+for i in 1 2 3 4; do node tools/reroutetest.js --part $i/4 & done; wait   # 무작위 위치에서 새 경로로 착륙 · 정상 비행에서 잘못 권하지 않는지
 ```
 브라우저 확인은 로컬 서버(`python -m http.server`)를 띄운 뒤 Playwright로 `window.__kfs` 디버그 API를 사용
 (`setRoute`, `setScenario`, `setEnv`, `startFlight`, `ff(초)` 빨리 감기, `rig.set(view)`, `taxi`, `autoFf` 등).
