@@ -87,7 +87,12 @@
   - `applyReroute()`는 AP · FCU 고도까지 맞춤. `routeStatus()` = off(5NM, NAV 중 20NM) · high · past · blocked. 새 경로 직후 4분은 off를 알리지 않음
   - `glideBlocked()`: 김해 18L/18R은 3° 접근로가 산에 막혀 자동착륙하면 추락(기존 문제) → 40NM 전에 알리고 새 경로는 반대쪽 36으로 바꿈
   - main.js `reroute()`가 관제(`atc.reroute`) · 감시 · 순항 빨리 감기 · `route.destRwy`까지 갱신. navBox는 경로 위에서는 경로 거리 기준
-  - 승인 안 된 후속안(B): 가까운 다른 공항으로 목적지 변경
+  - 순항 고도는 남은 거리에서 올라갔다 내려올 수 있는 가장 높은 고도(1,000ft 단위). 그 길이 없을 때만 지금 고도로 낮게
+- 목적지 변경(2026-12, 사용자 요청): Shift+Y · 화면 위 `#destBtn` · 안내 창의 '다른 공항으로' · 비행 중 메뉴에서 도착지를 바꾸고 '계속 비행'
+  - `js/nav/divert.js`(그래픽 없음): `runwayOptions()` · `pickRunway()`(앞산 · 2,200m 미만 제외, 맞바람 쪽에서 가장 가까운 경로) · `estimate()`(거리 · 시간 · 연료). 창은 `js/ui/destpanel.js`
+  - main.js `changeDest()` → 공중은 `reroute(target)`, 이륙 전은 계획만 다시 만듦. 뒤처리는 `afterPlan()` 한 곳(관제 · 평가 연료 · 빨리 감기 · `route.dest`)
+  - `route`는 지금 비행의 노선이자 메뉴 선택값: 비행 중 메뉴는 `menuLive`에 보관했다가 `settleMenu()`로 되돌리거나 목적지 변경으로 처리. `planned` = 원래 도착지(다시 시작할 때 복구)
+- 속도계(2026-12, 사용자 요청): 고도처럼 현재 속도 상자(1 kt 단위, 0부터). 땅에서는 아래에 `GS`(지상 속도)도 표시. 알파벳 키는 모두 사용 중
 - 빨리 감기 버튼 `#ffBtn`(2→4→8배→정상). `=`/`-` 키 · 순항 자동 빨리 감기와 같은 `timeScale` 사용. 할 일이 생기면 정상 속도로 돌아옴
 - 화면 위 알림은 `#topStack`에 쌓임(경고 → 큰 신호 → 방향 힌트 → toast). 지형 경고는 이륙 후 6초간, 상승 중 저고도에서는 여유를 줄여 오경보 방지
 
@@ -104,6 +109,7 @@ node tools/simtest.js  # 비행 물리 18항목
 node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→김해 실제 지형 자동비행 (약 28항목, 수 초)
 node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항, OSM 자료 사용)
 node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
+for i in 1 2 3 4; do node tools/diverttest.js --part $i/4 & done; wait    # 목적지 변경 후 착륙 · 활주로 추천 · 시간/연료 예상
 node tools/coachtest.js        # 초보자 안내대로 비행하면 착륙까지 되는지
 for i in 1 2 3 4; do node tools/reroutetest.js --part $i/4 & done; wait   # 무작위 위치에서 새 경로로 착륙 · 정상 비행에서 잘못 권하지 않는지
 ```

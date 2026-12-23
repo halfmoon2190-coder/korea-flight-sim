@@ -40,7 +40,7 @@ export function explain(id, x) {
     case 'spd': {
       const vmax = Math.min(AC.vmo, ac.vfe, ac.gearPos > 0.02 ? AC.vle : 999), vls = sp.vls(c.flapLever, ac.is1F);
       const st = ac.wow ? (ac.gs > 20 * KT ? `이륙 때 ${sp.vr} kt에서 기수를 올립니다` : '지상') : ac.ias > vmax ? '너무 빠름' : ac.ias < vls - 3 ? '너무 느림' : '정상 범위';
-      return ['속도계', `${n(ac.ias)} kt (시속 약 ${n(ac.ias * 1.852)} km) · ${st}`, `공기에 대한 속도입니다. 1 kt(노트)는 시속 1.85 km. 위쪽 빨강 · 검정 줄무늬(${n(vmax)} kt)보다 빠르거나 아래쪽 주황 · 빨강 띠(${n(vls)} kt)보다 느리면 위험합니다. 옆 삼각형은 목표 속도, 노란 화살표는 10초 뒤 예상 속도입니다.`];
+      return ['속도계', `${n(ac.ias)} kt (시속 약 ${n(ac.ias * 1.852)} km) · ${st}${ac.wow ? ` · 땅 위 속도 GS ${n(ac.gs / KT)} kt` : ''}`, (ac.wow ? '노란 상자는 공기에 대한 속도, 아래 GS는 땅 위를 실제로 굴러가는 속도입니다. 지상 활주 때는 GS를 보고 직선 25 kt, 회전 10 kt 이하로 갑니다. ' : '') + `공기에 대한 속도입니다. 1 kt(노트)는 시속 1.85 km. 위쪽 빨강 · 검정 줄무늬(${n(vmax)} kt)보다 빠르거나 아래쪽 주황 · 빨강 띠(${n(vls)} kt)보다 느리면 위험합니다. 옆 삼각형은 목표 속도, 노란 화살표는 10초 뒤 예상 속도입니다.`];
     }
     case 'alt': return ['고도계', `${n(Math.round(ac.altFt / 10) * 10)} ft (약 ${n(ac.altFt * FT)} m)`, '바다 높이를 기준으로 한 높이입니다. 1 ft(피트)는 약 30 cm. 파란 숫자는 자동비행의 목표 고도, 아래 빨간 부분은 땅입니다.'];
     case 'vs': { const v = ac.vs / FT * 60; return ['승강계', `${Math.abs(v) < 100 ? '거의 수평' : `1분에 ${n(Math.round(Math.abs(v) / 100) * 100)} ft씩 ${v > 0 ? '올라가는' : '내려가는'} 중`}`, '초록 바늘이 위면 상승, 아래면 하강입니다. 숫자는 100 ft/분 단위입니다. 착륙할 때는 1분에 700 ft 정도가 알맞습니다.']; }

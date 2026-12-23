@@ -22,7 +22,7 @@ function tryPlan(world, plan, s) {
     p.x += Math.sin(trk * DEG) * V * dt; p.z -= Math.cos(trk * DEG) * V * dt;
     const tgt = plan.todDistance(g.s) > 0 ? plan.cruiseAlt : Math.max(plan.iafAlt, Math.min(h, plan.profileAlt(g.s)));
     h += clamp(tgt - h, -Math.tan(3.6 * DEG) * V * dt, Math.tan(2.3 * DEG) * V * dt);
-    if (g.toRwy < 9 * NM) return Math.abs(g.xte) < 0.3 * NM && Math.abs(wrap180(trk - end.hdg)) < 12 && h < plan.iafAlt + 120 && last ? null : '정렬 안 됨';
+    if (g.toRwy < 9 * NM) return Math.abs(g.xte) < 0.3 * NM && Math.abs(wrap180(trk - end.hdg)) < 12 && h < plan.iafAlt + 120 && last ? (plan.sec = i * dt + 9 * NM / 72, null) : '정렬 안 됨';
     last = g.i >= plan.iafIdx;
     if (inside && b && (p.x < b.x0 + 8000 || p.x > b.x1 - 8000 || p.z < b.z0 + 8000 || p.z > b.z1 - 8000)) return '지도 밖';
     if (i * dt > 40) need = Math.min(CLR, need + 4 * dt);
@@ -50,11 +50,11 @@ export function makeReroute(world, s, end, { destName = '', full = 0 } = {}) {
   const make = (via, cruiseAlt) => new FlightPlan(world, { start, end, destName, via, iafAlt, cruiseAlt });
   const list = vias.map(via => { const pl = make(via, ceil(s.alt)); return { via, len: pl.totalToRwy, tod: pl.todDistance(0) }; })
     .filter(c => c.tod > 3 * NM).sort((a, b) => a.len - b.len);
-  for (const c of list) {
-    // 순항 고도: 남은 거리가 길면 원래 고도까지 다시 올라가고, 아니면 지금 고도
-    const hi = ceil(Math.min(full || cruiseAltFor(c.len / NM), Math.max(cruiseAltFor(c.len / NM), s.alt))), alts = [ceil(s.alt)];
-    if (hi > s.alt + 1500 * FT) alts.unshift(hi);
-    for (const e of [2000, 4000, 7000]) alts.push(ceil(s.alt + e * FT));       // 산을 넘어야 하면 더 높이
+  // 순항 고도: 남은 거리에서 올라갔다 내려올 수 있는 가장 높은 고도(원래 순항 고도 이하). 그 높이로 갈 길이 없을 때만 지금 고도로 낮게 감
+  const h0 = ceil(s.alt), slope = 1 / Math.tan(2.7 * DEG) + 1 / Math.tan(2.3 * DEG), kft = 1000 * FT;
+  const top = (c) => { const nat = cruiseAltFor(c.len / NM), hi = Math.min(full || nat, Math.max(nat, s.alt), h0 + (c.tod - 8 * NM) / slope), h = Math.floor(hi / kft + 0.001) * kft; return h > s.alt + 1500 * FT ? h : 0; };
+  for (const pass of [0, 1]) for (const c of list) {
+    const hi = top(c), alts = !pass && hi ? [hi] : pass && !hi ? [] : [h0, ...[2000, 4000, 7000].map(e => ceil(s.alt + e * FT))];   // 산을 넘어야 하면 더 높이
     for (const alt of alts) {
       const pl = make(c.via, alt), climb = Math.max(0, pl.cruiseAlt - s.alt) / Math.tan(2.3 * DEG);
       if (pl.todDistance(0) < climb + 3 * NM) continue;
@@ -75,14 +75,20 @@ export function glideBlocked(world, end) {
   return false;
 }
 
-/** 새 경로를 만들어 자동비행에 적용. 산에 막힌 활주로면 반대쪽 끝으로 바꿈. 만들 수 없으면 null */
-export function applyReroute(world, ac, ap) {
-  const old = ap.plan; if (!ap.app) return null;
-  let end = ap.app.end;
-  if (glideBlocked(world, end)) { const o = ap.app.rwy.ends.find(e => e.name !== end.name); if (o && !glideBlocked(world, o)) end = o; }
-  const pl = makeReroute(world, { x: ac.pos.x, z: ac.pos.z, alt: ac.pos.y - 2.9, track: ac.track, gs: Math.max(ac.gs, 60) }, end, { destName: old?.destName, full: old?.full || old?.cruiseAlt || 0 });
+/** 산에 막힌 활주로면 반대쪽 끝으로 바꾼 { rwy, end } */
+export function openEnd(world, app) {
+  if (!glideBlocked(world, app.end)) return app;
+  const o = app.rwy.ends.find(e => e.name !== app.end.name);
+  return o && !glideBlocked(world, o) ? { ...app, end: o } : app;
+}
+
+/** 새 경로를 만들어 자동비행에 적용. target { rwy, end, icao }을 주면 목적지도 바꿈. 만들 수 없으면 null */
+export function applyReroute(world, ac, ap, target = null) {
+  const old = ap.plan; if (!target && !ap.app) return null;
+  const app = openEnd(world, target || ap.app), end = app.end;
+  const pl = makeReroute(world, { x: ac.pos.x, z: ac.pos.z, alt: ac.pos.y - 2.9, track: ac.track, gs: Math.max(ac.gs, 60) }, end, { destName: target?.icao || old?.destName, full: target ? 0 : old?.full || old?.cruiseAlt || 0 });
   if (!pl) return null;
-  if (end !== ap.app.end) ap.app = { ...ap.app, end };
+  if (target || end !== ap.app.end) ap.app = { rwy: app.rwy, end };
   pl.seenT = ac.time; ap.lastGuide = pl.update(ac);
   ap.plan = pl; ap.armed = { nav: false, loc: false, gs: false };
   ap.fcu.alt = Math.round(pl.cruiseAlt / FT / 100) * 100;

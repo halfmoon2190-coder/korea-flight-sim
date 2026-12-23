@@ -310,7 +310,7 @@ function drawISIS(g, S, ac) {
   g.restore();
   g.fillStyle = '#ffd23f'; g.fillRect(S * 0.33, S * 0.47, S * 0.1, 4); g.fillRect(S * 0.55, S * 0.47, S * 0.1, 4); g.fillRect(S * 0.48, S * 0.47, 4, 4);
   g.font = `bold ${S * 0.095}px monospace`; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.textAlign = 'left';
-  g.fillText(ac.ias < 30 ? '---' : Math.round(ac.ias), S * 0.02, S * 0.48); g.fillStyle = '#3ce36b'; g.textAlign = 'right'; g.fillText(Math.round(ac.altFt / 20) * 20, S * 0.99, S * 0.48);
+  g.fillText(Math.round(Math.max(0, ac.ias)), S * 0.02, S * 0.48); g.fillStyle = '#3ce36b'; g.textAlign = 'right'; g.fillText(Math.round(ac.altFt / 20) * 20, S * 0.99, S * 0.48);
   g.fillStyle = '#3fd4ff'; g.textAlign = 'center'; g.font = `${S * 0.08}px monospace`; g.fillText('1013', S / 2, S * 0.94);
 }
 

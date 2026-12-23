@@ -218,11 +218,11 @@ export class Instruments {
     g.fillStyle = C.tape; g.fillRect(x, y, w, h);
     g.beginPath(); g.rect(x, y, w, h); g.clip();
     const cy = y + h / 2, ppk = h / 80;
-    const ias = Math.max(30, ac.ias);
+    const ias = Math.max(0, ac.ias), bh = h * 0.1;
     g.strokeStyle = C.white; g.fillStyle = C.white; g.lineWidth = 1.5;
     g.font = `${Math.round(w * 0.3)}px monospace`; g.textAlign = 'right'; g.textBaseline = 'middle';
     for (let v = Math.floor((ias - 45) / 10) * 10; v <= ias + 45; v += 10) {
-      if (v < 30) continue;
+      if (v < 0) continue;
       const yy = cy - (v - ias) * ppk;
       g.beginPath(); g.moveTo(x + w - 10, yy); g.lineTo(x + w, yy); g.stroke();
       if (v % 20 === 0) g.fillText(v, x + w - 13, yy);
@@ -256,8 +256,8 @@ export class Instruments {
         g.fillStyle = col; g.fillText(lab, x + 2, yy);
       }
     }
-    // 속도 추세 화살표
-    if (Math.abs(this.trend) > 2 && ac.ias > 40) {
+    // 속도 추세 화살표 (현재 속도 상자 바깥으로 나올 때만)
+    if (Math.abs(this.trend) * ppk > bh / 2 + 4 && ac.ias > 40) {
       const ty = cy - this.trend * ppk;
       g.strokeStyle = C.yellow; g.lineWidth = 2;
       g.beginPath(); g.moveTo(x + w - 14, cy); g.lineTo(x + w - 14, ty); g.stroke();
@@ -275,15 +275,17 @@ export class Instruments {
       g.beginPath(); g.moveTo(x + w - 1, yy); g.lineTo(x + w + 9, yy - 6); g.lineTo(x + w + 9, yy + 6); g.closePath(); g.fill();
       if (ty < y || ty > y + h) { g.font = `${Math.round(w * 0.26)}px monospace`; g.textAlign = 'center'; g.fillText(Math.round(tv), x + w / 2, ty < y ? y + 10 : y + h - 8); }
     }
-    // 현재 속도 기준선
-    g.strokeStyle = C.yellow; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(x, y + h / 2); g.lineTo(x + w + 6, y + h / 2); g.stroke();
-    // 마하
-    g.font = `${Math.round(w * 0.24)}px monospace`; g.fillStyle = C.green; g.textAlign = 'center';
+    // 현재 속도 상자 (1 kt 단위)
+    g.fillStyle = '#000'; g.strokeStyle = C.yellow; g.lineWidth = 2;
+    g.fillRect(x - 1, cy - bh / 2, w + 3, bh); g.strokeRect(x - 1, cy - bh / 2, w + 3, bh);
+    g.fillStyle = C.green; g.font = `bold ${Math.round(w * 0.38)}px monospace`; g.textAlign = 'center';
+    g.fillText(Math.round(ias), x + w / 2, cy + 1);
+    // 땅에서는 지상 속도(바람과 상관없이 실제로 굴러가는 속도), 높은 고도에서는 마하
+    if (ac.wow) { g.font = `bold ${Math.round(w * 0.27)}px monospace`; g.fillStyle = C.white; g.fillText('GS ' + Math.round(ac.gs / KT), x + w / 2, y + h + 10); }
+    g.font = `${Math.round(w * 0.24)}px monospace`; g.fillStyle = C.green;
     if (ac.mach > 0.45) g.fillText('.' + Math.round(ac.mach * 1000).toString().padStart(3, '0'), x + w / 2, y + h + 10);
-    g.fillStyle = C.white;
-    g.font = `bold ${Math.round(w * 0.3)}px monospace`;
-    g.fillText(Math.round(ac.ias), x + w / 2, y - 9);
+    g.fillStyle = C.cyan; g.font = `${Math.round(w * 0.24)}px monospace`;
+    g.fillText('kt', x + w / 2, y - 9);
   }
 
   drawAltTape(g, x, y, w, h, ac) {

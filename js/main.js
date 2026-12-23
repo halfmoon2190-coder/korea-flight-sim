@@ -33,7 +33,9 @@ import { Taxi } from './ops/taxi.js';
 import { PushTug } from './world/traffic.js';
 import { TaxiGuide, drawTaxiMap } from './view/taxiguide.js';
 import { Coach } from './ops/coach.js';
-import { applyReroute, glideBlocked, routeStatus } from './nav/reroute.js';
+import { applyReroute, glideBlocked, openEnd, routeStatus } from './nav/reroute.js';
+import { runwayOptions, estimate } from './nav/divert.js';
+import { renderDest } from './ui/destpanel.js';
 import { CoachUI } from './ui/coachui.js';
 import { explain, hitRegion } from './ui/explain.js';
 
@@ -259,6 +261,7 @@ $('startBtn').onclick = () => startFlight();
 $('resumeBtn').onclick = () => closeModal('menu');
 
 async function startFlight() {
+  menuLive = planned = null;
   if (mode === 'route') {
     await ensureKorea();
     setWorld(korea);
@@ -309,10 +312,23 @@ async function startFlight() {
   toast(title + (route.start === 'gate' && mode === 'route' ? ` — 게이트 ${taxi.stand.name}. E: 푸시백 요청, J: 자동 지상 활주` : isTakeoff ? ' — N: 주기 브레이크 해제, 4: TOGA' : ''), 5000);
 }
 
-const MODALS = ['menu', 'settings', 'help', 'brief', 'report', 'logbook'];
+/* 비행 중에 메뉴를 열면 지금 비행의 노선을 보관: 메뉴에서 도착지를 바꾸고 '계속 비행'을 누르면 목적지 변경으로 처리 */
+let menuLive = null, planned = null;      // planned: 목적지를 바꾸기 전의 원래 도착지 (다시 시작할 때 되돌림)
+function settleMenu(apply) {
+  if (!menuLive) return;
+  const { dest, destRwy } = route, live = menuLive; menuLive = null;
+  Object.assign(route, live.route); mode = live.mode;
+  if (apply && mode === 'route' && (dest !== route.dest || destRwy !== route.destRwy)) changeDest(dest, destRwy);
+}
+function restorePlanned() { if (planned) { Object.assign(route, planned); planned = null; } }
+
+const MODALS = ['dest', 'menu', 'settings', 'help', 'brief', 'report', 'logbook'];
 function openModal(id) {
   for (const m of MODALS) $(m).hidden = m !== id;
   modalOpen = true;
+  if (id === 'menu' && running) {
+    if (ac.crashed || reportShown) { settleMenu(false); restorePlanned(); } else menuLive ??= { route: { ...route }, mode };
+  }
   if (id === 'menu') { $('resumeBtn').hidden = !running || !!ac.crashed; $('endBtn').hidden = !running || reportShown; buildMenu(); }
   if (id === 'settings') buildSettings();
   if (id === 'help') buildHelp();
@@ -323,7 +339,7 @@ function closeModal(id) {
   if (id === 'settings' && running === false) return openModal('menu');
   if (id === 'help' && !running) return openModal('menu');
   modalOpen = MODALS.some(m => !$(m).hidden);
-  if (!modalOpen) { audio.mute(paused); document.activeElement?.blur?.(); }     // 메뉴 입력칸에 초점이 남아 조종 키가 막히지 않게
+  if (!modalOpen) { audio.mute(paused); document.activeElement?.blur?.(); if (running) settleMenu(true); }     // 메뉴 입력칸에 초점이 남아 조종 키가 막히지 않게
 }
 
 /* ───────── 설정 화면 ───────── */
@@ -383,7 +399,7 @@ function handleAction(a) {
     case 'closeSettings': closeModal('settings'); if (running) openModal('menu'); return;
     case 'closeHelp': closeModal('help'); return;
     case 'closeResult': $('result').hidden = true; return;
-    case 'restart': $('result').hidden = true; startFlight(); return;
+    case 'restart': $('result').hidden = true; settleMenu(false); restorePlanned(); startFlight(); return;
     case 'hud': inst.visible = !inst.visible; return;
     case 'checklist': if (running) clPanel.toggle(); return;
     case 'panelLook':
@@ -401,7 +417,8 @@ function handleAction(a) {
     case 'closeLogbook': closeModal('logbook'); return;
     case 'closeReport': closeModal('report'); return;
     case 'closeBrief': closeModal('brief'); openModal('menu'); return;
-    case 'endFlight': $('crash').hidden = true; closeModal('menu'); finishFlight(); return;
+    case 'closeDest': closeModal('dest'); return;
+    case 'endFlight': $('crash').hidden = true; settleMenu(false); closeModal('menu'); finishFlight(); return;
     case 'map': minimap.mode = (minimap.mode + 1) % 3; toast(['지도 끄기', '지도: 전체', '지도: 주변 60NM'][minimap.mode]); return;
   }
   if (running && !modalOpen && (a === 'pushback' || a === 'autoTaxi')) return taxiAction(a);
@@ -412,6 +429,7 @@ function handleAction(a) {
   switch (a) {
     case 'pause': paused = !paused; $('pauseLabel').hidden = !paused; audio.mute(paused); break;
     case 'reroute': reroute(); break;
+    case 'destMenu': openDest(); break;
     case 'view': toast('시점: ' + rig.next()); break;
     case 'flapDown': case 'flapUp': setFlap(c.flapLever + (a === 'flapDown' ? 1 : -1)); break;
     case 'gear':
@@ -480,7 +498,7 @@ function updateCoach(dt) {
   if (coachUi.level !== 'full' || !running || !monitor || ac.crashed) { coachUi.hide(); return; }
   if (paused || modalOpen || (coachT += dt) < 0.1) return;
   const before = coach.step?.id;
-  const out = coach.update(coachT * timeScale, { ac, ap, sp: speeds, taxi, flown: monitor.airborne, warnings: lastWarnings, atcWait: atc.enabled && !!atc.c && !atc.takeoffCleared,
+  const out = coach.update(coachT * timeScale, { ac, ap, sp: speeds, taxi, flown: monitor.airborne, canDivert: mode === 'route', warnings: lastWarnings, atcWait: atc.enabled && !!atc.c && !atc.takeoffCleared,
     ff: { scale: timeScale, auto: autoFf.on, allowed: timeAccelAllowed() } });
   coachT = 0;
   if (timeScale > 1 && !autoFf.on && out.step.id !== before && ['do', 'now', 'warn'].includes(out.step.tone)) { timeScale = 1; toast('할 일이 있어 정상 속도로 돌아왔습니다', 2500); updateNav(); }
@@ -786,6 +804,7 @@ function nearRunway(x, z) {
 function updateNav() {
   updateReroute();
   const box = $('navBox'), fb = $('ffBtn');
+  $('destBtn').hidden = !running || mode !== 'route' || !!ac.crashed || !!monitor?.landing;
   fb.classList.toggle('on', timeScale > 1); fb.classList.toggle('dim', timeScale <= 1 && !(running && timeAccelAllowed()));
   fb.textContent = timeScale > 1 ? `⏩ ${timeScale}배` + (autoFf.on ? ` 자동 · 강하까지 ${Math.max(0, Math.round(autoFf.tSec / 60))}분` : '') : '⏩ 빨리 감기';
   if (!(running && mode === 'route' && korea && world === korea) || (taxi.active && ac.wow)) { box.hidden = true; return; }
@@ -794,7 +813,8 @@ function updateNav() {
   const gs = Math.max(ac.gs / KT, 1);
   // 계획 경로 위에 있으면(또는 자동비행이 따라가는 중이면) 경로를 따라 남은 거리와 강하 지점, 벗어나 있으면 직선거리 기준
   const g = ap.lastGuide, on = !ac.wow && g && g.i <= ap.plan.rwyIdx && (Math.abs(g.xte) < 5 * 1852 || ap.ap && ap.lat === 'NAV'), dist = on ? g.toRwy / 1852 : nv.distNm, left = on ? ap.plan.todDistance(g.s) / 1852 : 0;
-  const ete = dist / gs * 60;
+  // 강하 중에는 점점 느려지고 마지막 20 NM은 약 175 kt
+  const app = Math.min(dist, 20), cr = Math.max(0, Math.min(left, dist - app)), ete = (on ? cr / (ac.altFt * FT > ap.plan.cruiseAlt - 600 ? gs : (gs + 430) / 2) + (dist - app - cr) / ((gs + 270) / 2) + app / Math.min(175, Math.max(gs, 100)) : dist / gs) * 60;
   const tod = Math.max(0, (ac.altFt - nv.ap.elevFt - 3000) / 1000 * 3 + 10);   // 3NM/1000ft 강하 + 10NM
   box.hidden = false;
   box.style.top = '90px'; box.style.right = '10px'; box.style.left = 'auto';
@@ -839,22 +859,79 @@ function setupAutoflight() {
   }
 }
 
-/** 지금 위치에서 목적지까지 새 경로 (Y 키 · 안내 창 · 화면 위 버튼) */
-function reroute() {
-  if (ac.wow || ac.raFt < 1000) { toast('땅에서 1,000 ft 이상 올라간 뒤에 새 경로를 만들 수 있습니다', 3000); return; }
-  if (!ap.app?.end.blocked && ap.loc && ap.loc.u < 0 && ap.loc.hdgDiff < 30 && Math.abs(ap.loc.locDev) < 3 && ac.raFt < 2500) { toast('착륙 접근 중입니다. 다시 접근하려면 4 키(TOGA)로 복행하세요', 3500); return; }
-  const was = ap.app?.end.name, plan = applyReroute(world, ac, ap);
-  if (!plan) { toast('여기서는 새 경로를 만들지 못했습니다. 조금 더 올라가거나 방향을 바꾼 뒤 다시 눌러 주세요', 5000); return; }
+/** 비행 중 새 경로를 만들 수 없는 이유 (없으면 '') */
+function rerouteBar() {
+  if (ac.wow || ac.raFt < 1000) return '땅에서 1,000 ft 이상 올라간 뒤에 새 경로를 만들 수 있습니다';
+  if (!ap.app?.end.blocked && ap.loc && ap.loc.u < 0 && ap.loc.hdgDiff < 30 && Math.abs(ap.loc.locDev) < 3 && ac.raFt < 2500) return '착륙 접근 중입니다. 다시 접근하거나 다른 곳으로 가려면 4 키(TOGA)로 복행하세요';
+  return '';
+}
+/** 지금 위치에서 목적지까지 새 경로 (Y 키 · 안내 창 · 화면 위 버튼). target { rwy, end, icao }: 목적지 변경 */
+function reroute(target = null) {
+  const bar = rerouteBar(); if (bar) { toast(bar, 3500); return false; }
+  const was = target?.end.name || ap.app?.end.name, plan = applyReroute(world, ac, ap, target);
+  if (!plan) { toast('여기서는 새 경로를 만들지 못했습니다. 조금 더 올라가거나 방향을 바꾼 뒤 다시 눌러 주세요', 5000); return false; }
+  afterPlan(target);
+  const end = ap.app.end;
+  toast((target ? `목적지 변경: ${AIRPORTS.find(a => a.icao === target.icao).short} ` : '새 경로: ') + `활주로 ${end.name}까지 ${Math.round(plan.totalToRwy / 1852)} NM, 고도 ${ap.fcu.alt.toLocaleString()} ft` + (was !== end.name ? ` · ${was} 앞에 산이 있어 반대쪽 ${end.name}로 바꿨습니다` : '') + (ap.ap ? '' : ' · A 키로 오토파일럿을 켜면 따라갑니다'), 7000);
+  return true;
+}
+/** 경로가 바뀐 뒤 표시 · 평가 · 관제 · 빨리 감기를 새 경로에 맞춤 */
+function afterPlan(target) {
+  const plan = ap.plan, end = ap.app.end, ft = Math.round(plan.cruiseAlt / FT / 100) * 100, to = target && AIRPORTS.find(a => a.icao === target.icao);
   rings.setPlan(plan);
-  const end = ap.app.end, ft = Math.round(plan.cruiseAlt / FT / 100) * 100;
   end.blocked = glideBlocked(world, end);
   if (monitor) { monitor.c.landRwy = ap.app; monitor.c.cruiseFt = ft; monitor.gates = {}; }
-  if (mode === 'route') route.destRwy = end.name;
-  atc.reroute(ft, Math.round(plan.iafAlt / FT / 100) * 100, end.name);
+  if (mode === 'route') {
+    if (end.name !== route.destRwy || to && to.icao !== route.dest) planned ??= { dest: route.dest, destRwy: route.destRwy };
+    if (to && to.icao !== route.dest && monitor) {
+      monitor.add('flight', `목적지 변경: ${AIRPORTS.find(a => a.icao === route.dest).short} → ${to.short}`, 0);
+      monitor.c.destElevFt = to.elevFt;
+      // 연료 평가: 지금까지 쓴 양 + 새 목적지까지. 이미 다른 공항으로 돌린 것이므로 교체공항 연료는 따로 요구하지 않음
+      const fp = monitor.c.fuelPlan, e = estimate(plan, ac.mass, ac.fuel);
+      if (fp) monitor.c.fuelPlan = { ...fp, trip: Math.round(monitor.startFuel - ac.fuel + e.use), alternate: ac.wow ? fp.alternate : 0 };
+      if (flight) flight.dest = to.icao;
+    }
+    if (to) route.dest = to.icao;
+    route.destRwy = end.name;
+  }
+  atc.reroute(ft, Math.round(plan.iafAlt / FT / 100) * 100, end.name, to ? { dest: to.icao, destElevFt: to.elevFt } : null, ac.wow);
   if (autoFf.on) timeScale = 1;
   Object.assign(autoFf, { on: false, suppressed: false, done: false, armed: false });
-  toast(`새 경로: 활주로 ${end.name}까지 ${Math.round(plan.totalToRwy / 1852)} NM, 고도 ${ft.toLocaleString()} ft` + (was !== end.name ? ` · ${was} 앞에 산이 있어 반대쪽 ${end.name}로 바꿨습니다` : '') + (ap.ap ? '' : ' · A 키로 오토파일럿을 켜면 따라갑니다'), 7000);
   updateNav();
+}
+
+/* ── 목적지 변경 (Shift+Y · 화면 위 버튼 · 비행 중 메뉴) ── */
+function destBar() {
+  if (mode !== 'route' || !korea) return '목적지는 노선 비행에서만 바꿀 수 있습니다';
+  if (ac.wow) return monitor?.airborne ? '이미 착륙했습니다. 다른 공항으로 가려면 메뉴에서 새 비행을 시작하세요' : ac.gs > 30 * KT ? '이륙 활주 중에는 바꿀 수 없습니다. 이륙한 뒤 바꾸세요' : '';
+  return rerouteBar().replace('새 경로를 만들 수', '목적지를 바꿀 수');
+}
+const groundStart = () => ac.wow ? { depEnd: route.start === 'takeoff' ? findRunwayEnd(korea, route.dep, route.depRwy).end : null } : null;
+function openDest() {
+  const bar = destBar(); if (bar) { toast(bar, 3500); return; }
+  const comp = (end) => weather.components((end.hdg + korea.hdgOffset(end.thr.x, end.thr.z) + MAG_VAR_W + 360) % 360);
+  const now = AIRPORTS.find(a => a.icao === route.dest);
+  $('destNow').textContent = `지금 목적지: ${now.short} 활주로 ${route.destRwy} · 고르는 동안 비행은 멈춰 있습니다. ${weather.atis()} · 연료 ${Math.round(ac.fuel).toLocaleString()} kg`;
+  renderDest($('destList'), {
+    world, ground: groundStart(), mass: ac.mass, fuel: ac.fuel, extra: ac.wow ? 200 : 0, now: { icao: route.dest, rwy: route.destRwy },
+    state: { x: ac.pos.x, z: ac.pos.z, alt: ac.pos.y - 2.9, track: ac.track, gs: Math.max(ac.gs, 60) },
+    airports: AIRPORTS.map(a => ({ icao: a.icao, short: a.short, options: runwayOptions(world, korea.runways.filter(r => r.airport.icao === a.icao).flatMap(rwy => rwy.ends.map(end => ({ rwy, end }))), comp) })),
+    onPick: (icao, rwyName) => { closeModal('dest'); changeDest(icao, rwyName); },
+  });
+  openModal('dest');
+}
+function changeDest(icao, rwyName) {
+  const bar = destBar(); if (bar) { toast(bar, 3500); return false; }
+  const target = { ...findRunwayEnd(korea, icao, rwyName), icao };
+  if (!ac.wow) return reroute(target);
+  // 이륙 전: 출발 활주로부터 계획을 다시 만듦
+  const app = openEnd(world, target), same = icao === route.dest;
+  ap.plan = new FlightPlan(world, { start: { x: ac.pos.x, z: ac.pos.z, alt: ac.pos.y - 2.9 }, ...groundStart(), end: app.end, destName: icao, cruiseAlt: same ? ap.plan.cruiseAlt : undefined });
+  ap.app = { rwy: app.rwy, end: app.end }; ap.fcu.alt = Math.round(ap.plan.cruiseAlt / FT / 100) * 100;
+  afterPlan(target);
+  const e = estimate(ap.plan, ac.mass, ac.fuel, 200);
+  toast(`목적지 변경: ${AIRPORTS.find(a => a.icao === icao).short} 활주로 ${app.end.name} · ${Math.round(e.nm)} NM, 순항 ${ap.fcu.alt.toLocaleString()} ft` + (e.level === 'ok' ? '' : ' · ⚠ 연료가 빠듯합니다. 메뉴의 운항 준비에서 연료를 더 실으세요'), 7000);
+  return true;
 }
 let rrNoted = '';
 /** 경로 이탈 버튼과 알림 (단계 안내를 꺼 두었을 때도) */
@@ -1026,6 +1103,7 @@ function setupMonitor() {
 }
 function finishFlight() {
   if (!monitor || reportShown) return;
+  settleMenu(false);
   reportShown = true;
   const start = mode === 'route' ? ROUTE_STARTS.find(s => s.id === route.start).title : scenario.title;
   const routeText = mode === 'route' ? `${route.dep} ${route.depRwy} → ${route.dest} ${route.destRwy} · ${start}` : `연습 공항 · ${start}`;

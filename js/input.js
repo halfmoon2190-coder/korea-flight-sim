@@ -91,6 +91,7 @@ export class Input {
     if (code === 'KeyC') return this.emit('action', 'checklist');
     if (code === 'KeyQ') return this.emit('action', 'panelLook');
     if (code === 'KeyK') return this.emit('action', 'autobrake');
+    if (code === 'KeyY' && shift) return this.emit('action', 'destMenu');
     if (code === 'KeyU') return this.emit('action', 'guide');
     if (code === 'KeyE') return this.emit('action', 'pushback');
     if (code === 'KeyJ') return this.emit('action', 'autoTaxi');

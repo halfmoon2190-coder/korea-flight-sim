@@ -35,13 +35,15 @@ export class ATC {
   }
 
   /** 새 경로: 고도를 다시 배정하고 강하 · 접근 허가를 처음부터 */
-  reroute(cruiseFt, iafFt, destRwy) {
+  reroute(cruiseFt, iafFt, destRwy, to = null, onGround = false) {   // to: 목적지가 바뀐 경우 { dest, destElevFt }
     if (!this.c || !this.enabled) return;
-    Object.assign(this.c, { cruiseFt, iafFt, destRwy });
+    Object.assign(this.c, { cruiseFt, iafFt, destRwy }, to);
+    if (onGround) return;                                 // 이륙 전: 계획만 바꿈
     Object.assign(this.step, { takeoff: true, dep: true, climb: true, center: true, descent: false, app: false, twr: false });
     this.landCleared = false; this.assigned = cruiseFt; this.devT = 0;
     const a = altSay(cruiseFt), cs = this.c.cs;
-    this.msg(`${CENTER.ko} ${CENTER.f}`, `${cs}, new routing approved, maintain ${a.en}, expect runway ${rwySay(destRwy)}.`, `새 경로를 승인합니다. ${a.ko} 유지, 활주로 ${destRwy} 착륙 예정.`, `Maintain ${a.en}, ${cs}.`, 1);
+    const A = FACIL[this.c.dest] || FACIL.TRNG;
+    this.msg(`${CENTER.ko} ${CENTER.f}`, `${cs}, ${to ? `cleared to ${A.name} airport via new routing` : 'new routing approved'}, maintain ${a.en}, expect runway ${rwySay(destRwy)}.`, `${to ? `${A.ko}공항으로 목적지 변경을` : '새 경로를'} 승인합니다. ${a.ko} 유지, 활주로 ${destRwy} 착륙 예정.`, `Maintain ${a.en}, ${cs}.`, 1);
   }
 
   /** 지상 관제 (지상 활주 모듈에서 호출). 관제가 켜져 있으면 허가를 내리고 true */

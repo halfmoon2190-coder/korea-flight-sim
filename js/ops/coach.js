@@ -138,6 +138,9 @@ export class Coach {
     const lost = this.lost(x); if (lost) return lost;
     if (ac.ctl.gearDown && !final && !inApp && d > 20 && ac.raFt > 2500) return { id: 'gearUp', tone: 'do', title: '바퀴를 올리세요', text: '착륙까지 아직 멉니다. 바퀴를 내린 채로는 느리고 연료도 많이 씁니다.', keys: [K.gear], run: (A) => { if (c.gearDown) A.act('gear'); }, hl: 'sys.gear' };
 
+    // 레버가 CL보다 높으면 자동 추력이 멈춰 속도가 계속 올라가고, 강하도 제대로 되지 않음
+    if ((ap.ap || ap.athr) && c.lever > AC.detents.CL + 0.01 && ac.raFt > 1500) return { id: 'thrClHi', tone: 'do', title: '추력 레버를 CL로 내리세요', text: '레버가 CL보다 높으면 자동 추력이 작동하지 않아 속도가 계속 올라갑니다.', keys: [K.cl], run: (A) => A.act('thrCl'), hl: 'sys.lever' };
+
     // 오토파일럿은 켰는데 추력이 최소: 그대로 두면 느려지다 가라앉음
     if (ap.ap && ac.raFt > 200 && c.lever < 0.05 && ap.vert !== 'FLARE') return { id: 'thrUp', tone: ac.ias < sp.vls(c.flapLever, ac.is1F) ? 'warn' : 'do', title: '추력 레버를 CL로 올리세요', text: '추력이 최소라 속도가 점점 줄어듭니다. 레버를 CL에 두면 자동 추력(A/THR)이 속도를 맞춥니다.', keys: [K.cl], run: (A) => A.act('thrCl'), hl: 'sys.lever' };
     if (ap.ap && inApp && ac.raFt > 200) {
@@ -195,7 +198,7 @@ export class Coach {
       blocked: [`${ap.app.end.name} 활주로 앞에 산이 있습니다`, '이 방향으로는 자동착륙을 할 수 없습니다. 활주로 반대쪽에서 내리는 새 경로를 만드세요.'],
       past: ['목적지 활주로를 지나쳤습니다', '다시 돌아와 착륙할 수 있는 새 경로를 만드세요.'],
     }[s.why];
-    return this.todo(true, 'route_' + s.why, T[0], T[1] + ' 아래 버튼을 누르면 자동비행까지 켭니다.', { keys: [K.route], run: (A) => { autoOn(A, x); A.act('reroute'); }, runLabel: '새 경로로 가기', hl: 'nd.map' });
+    return this.todo(true, 'route_' + s.why, T[0], T[1] + ' 아래 버튼을 누르면 자동비행까지 켭니다.', { keys: [K.route], run: (A) => { autoOn(A, x); A.act('reroute'); }, runLabel: '새 경로로 가기', hl: 'nd.map', alt: x.canDivert && s.why !== 'blocked' ? { label: '다른 공항으로', run: (A) => A.act('destMenu') } : undefined });
   }
 
   /* ───────── 접근 · 착륙 ───────── */

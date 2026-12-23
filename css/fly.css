@@ -225,3 +225,14 @@ table.bt tr.sum td { font-weight: 700; color: var(--accent); }
 .coach-hl { outline: 3px solid #ffd23f; outline-offset: 1px; animation: hlPulse 1s infinite alternate; }
 @keyframes hlPulse { from { opacity: 1; } to { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #coach.fresh, #coachHl, .coach-hl { animation: none; } }
+
+/* 목적지 변경 창 */
+.dest-card { padding: 12px 14px; margin-top: 10px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); }
+.dest-card.cur { border-color: #ff4fe0; }
+.dest-head b { font-size: 16px; }
+.dest-head .badge { font-size: 11px; color: #ff9df0; border: 1px solid #ff4fe0; border-radius: 99px; padding: 1px 7px; margin-left: 6px; }
+.dest-head .badge.near { color: var(--accent); border-color: var(--accent); }
+.dest-info { margin: 6px 0 8px; font-size: 13.5px; }
+.dest-info.low { color: #ffb000; } .dest-info.no { color: #ff7b72; }
+.dest-row { display: flex; gap: 8px; } .dest-row select { flex: 1; min-width: 0; }
+@media (max-width: 1400px) { #assist button { padding: 5px 7px; font-size: 12px; } }

@@ -20,6 +20,7 @@
 </div>
 <div id="assist">
   <button id="rrBtn" data-act="reroute" hidden title="지금 위치에서 목적지까지 새 경로를 만듭니다 (Y)">🧭 새 경로</button>
+  <button id="destBtn" data-act="destMenu" hidden title="비행 중에 도착 공항이나 활주로를 바꿉니다 (Shift+Y)">🛬 목적지</button>
   <button id="coachBtn" data-act="coachMode" title="초보자 안내: 단계 안내 → 계기 설명만 → 끄기 (O)">🎓 안내</button>
   <button id="ffBtn" title="지루한 구간을 빨리 보냅니다. 누를 때마다 2배 → 4배 → 8배 → 정상 (= / - 키)">⏩ 빨리 감기</button>
 </div>
@@ -180,6 +181,16 @@
 </div>
 
 <!-- 도움말 -->
+<!-- 목적지 변경 -->
+<div id="dest" class="modal" hidden>
+  <div class="card">
+    <h2>🛬 목적지 변경</h2>
+    <p id="destNow" class="muted small"></p>
+    <div id="destList"></div>
+    <div class="row"><button data-act="closeDest" class="ghost">바꾸지 않고 계속 비행</button></div>
+  </div>
+</div>
+
 <div id="help" class="modal" hidden>
   <div class="card wide scroll">
     <h2>조작법 · 비행 요령</h2>
@@ -213,6 +224,7 @@
           <tr><td>Shift + G</td><td>랜딩기어 중력 비상 내림 (기어 고장 시)</td></tr>
           <tr><td>O / Enter</td><td>초보자 안내 바꾸기 (단계 안내 → 계기 설명만 → 끔) / 안내 창의 버튼 누르기</td></tr>
           <tr><td>Y</td><td>지금 위치에서 목적지까지 새 경로 만들기 (경로를 벗어나면 화면 위에 🧭 새 경로 버튼도 나옴)</td></tr>
+          <tr><td>Shift + Y</td><td>목적지 변경 (화면 위 🛬 목적지 버튼과 같음). 공항별 거리 · 시간 · 남는 연료를 보고 고름</td></tr>
           <tr><td>= / -</td><td>빨리 감기 2배 · 4배 · 8배 / 느리게 (화면 위 ⏩ 버튼과 같음. 땅에서 2,500ft 이상일 때, 자동 지상 활주 중에는 4배까지)</td></tr>
           <tr><td>E</td><td>푸시백 요청 (게이트 출발)</td></tr>
           <tr><td>J</td><td>자동 지상 활주 켜기·끄기 (초록 안내선을 따라 자동 이동, 정지선에서 정지)</td></tr>
