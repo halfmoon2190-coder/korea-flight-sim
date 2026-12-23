@@ -16,10 +16,13 @@
   <button data-act="pause" title="일시정지 (P)">⏸</button>
   <button data-act="checklist" title="체크리스트 (C)">📋</button>
   <button data-act="help" title="조작법 (H)">?</button>
-  <span id="timeBox" hidden></span>
   <span id="fps"></span>
 </div>
-<div id="warnings"></div>
+<div id="assist">
+  <button id="coachBtn" data-act="coachMode" title="초보자 안내: 단계 안내 → 계기 설명만 → 끄기 (O)">🎓 안내</button>
+  <button id="ffBtn" title="지루한 구간을 빨리 보냅니다. 누를 때마다 2배 → 4배 → 8배 → 정상 (= / - 키)">⏩ 빨리 감기</button>
+</div>
+<div id="topStack"><div id="warnings"></div><div id="toast"></div></div>
 <div id="radio" hidden><div id="radioFrom"></div><div id="radioKo"></div><div id="radioEn" class="muted small"></div></div>
 <div id="ecam" hidden><div id="ecamTitle"></div><ol id="ecamSteps"></ol><button id="ecamOk" class="ghost">확인 (창 닫기)</button></div>
 <canvas id="minimap" hidden></canvas>
@@ -53,7 +56,6 @@
 </div>
 <div id="navBox" hidden></div>
 
-<div id="toast"></div>
 <div id="pauseLabel" hidden>일시정지 — P 키로 계속</div>
 
 <!-- 착륙 결과 -->
@@ -95,7 +97,7 @@
       <div id="routeStarts" class="scen-list"></div>
       <div class="row opt-row">
         <label title="착륙 후 초록 안내선을 따라 유도로로 빠져나가 게이트에 주기하면 운항이 끝납니다"><input type="checkbox" id="optTaxiIn"> 착륙 후 게이트까지 지상 활주</label>
-        <label title="AP가 켜진 채 순항 고도에 도달하면 자동으로 시간을 빠르게 하고, 강하 시작점(T/D) 몇 분 전에 정상 속도로 돌아옵니다">순항 자동 빨리 감기
+        <label title="AP가 켜진 채 순항 고도에 도달하면 자동으로 시간을 빠르게 하고, 강하 시작점(T/D) 몇 분 전에 정상 속도로 돌아옵니다">⏩ 순항 자동 빨리 감기
           <select id="optCruiseFf"><option value="0">끔</option><option value="2">×2</option><option value="4">×4</option></select></label>
         <label title="빨리 감기를 끝내는 시점 (강하 시작점까지 남은 시간)">강하 준비 알림 <select id="optTodLead"><option value="3">T/D 3분 전</option><option value="5">T/D 5분 전</option><option value="8">T/D 8분 전</option></select></label>
       </div>
@@ -107,6 +109,7 @@
       <div id="scenarioList" class="scen-list"></div>
     </div>
     <div class="opts">
+      <label title="지금 할 일을 차례대로 알려 주고, 계기에 마우스를 올리면 한글로 설명합니다. 비행 중 O 키나 화면 위 '안내' 버튼으로도 바꿀 수 있습니다">🎓 <b>초보자 안내</b> <select id="optCoach"><option value="full">단계 안내 + 계기 설명</option><option value="tips">계기 설명만</option><option value="off">끔</option></select></label>
       <label>무게 <select id="optWeight"></select></label>
       <label>그래픽 <select id="optQuality">
         <option value="low">낮음</option><option value="medium">중간</option><option value="high">높음</option>
@@ -207,7 +210,8 @@
           <tr><td>Q</td><td>계기판 크기 (크게 → 보통 → 작게 → 숨김) · 3D 조종석에서는 시선 바꾸기 (바깥 → 내 계기 확대 → 가운데 계기 → 레버 → 전체)</td></tr>
           <tr><td>마우스</td><td>3D 조종석: 버튼 · 노브 · 레버에 올리면 조작법 표시. 클릭 = 누르기, 오른쪽 클릭 = 당기기, 휠 = 값 변경, 레버는 위아래로 끌기. 빈 곳을 끌면 둘러보기</td></tr>
           <tr><td>Shift + G</td><td>랜딩기어 중력 비상 내림 (기어 고장 시)</td></tr>
-          <tr><td>= / -</td><td>시간 가속 ×2 · ×4 · ×8 / 감속 (순항 중 · 자동 지상 활주 중 ×4까지)</td></tr>
+          <tr><td>O / Enter</td><td>초보자 안내 바꾸기 (단계 안내 → 계기 설명만 → 끔) / 안내 창의 버튼 누르기</td></tr>
+          <tr><td>= / -</td><td>빨리 감기 2배 · 4배 · 8배 / 느리게 (화면 위 ⏩ 버튼과 같음. 땅에서 2,500ft 이상일 때, 자동 지상 활주 중에는 4배까지)</td></tr>
           <tr><td>E</td><td>푸시백 요청 (게이트 출발)</td></tr>
           <tr><td>J</td><td>자동 지상 활주 켜기·끄기 (초록 안내선을 따라 자동 이동, 정지선에서 정지)</td></tr>
         </table>
@@ -215,6 +219,14 @@
         <div id="padHelp" class="muted small"></div>
       </div>
       <div>
+        <h3>🎓 처음이라면</h3>
+        <ul class="tips">
+          <li>메뉴의 <b>초보자 안내</b>가 켜져 있으면 화면 아래 <b>안내 창</b>이 지금 할 일을 하나씩 알려 줍니다. 순서를 외우지 않아도 됩니다.</li>
+          <li>안내 창의 파란 버튼(또는 <b>Enter</b>)을 누르면 그 일을 대신 해 줍니다. 기수를 올릴 때처럼 바로 해야 하는 일은 화면 가운데 크게 표시됩니다.</li>
+          <li>계기판이나 위쪽 패널에 <b>마우스를 올리면</b> 무엇인지, 지금 값이 무슨 뜻인지 한글로 나옵니다.</li>
+          <li>익숙해지면 <b>O 키</b>로 끄세요 (단계 안내 → 계기 설명만 → 끔).</li>
+          <li>지루한 구간은 화면 위 <b>⏩ 빨리 감기</b>를 누르세요. 오토파일럿으로 순항 고도에 도달하면 자동으로 빨라지고, 강하 전에 정상 속도로 돌아옵니다.</li>
+        </ul>
         <h3>KF-320 조종 특징 (A320식 전자식 조종)</h3>
         <ul class="tips">
           <li><b>스틱을 놓으면 현재 자세와 비행경로를 유지</b>합니다. 원하는 만큼 기울이거나 올린 뒤 놓으세요.</li>

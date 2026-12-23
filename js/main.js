@@ -32,6 +32,9 @@ import { evaluateLanding } from './ui/landing.js';
 import { Taxi } from './ops/taxi.js';
 import { PushTug } from './world/traffic.js';
 import { TaxiGuide, drawTaxiMap } from './view/taxiguide.js';
+import { Coach } from './ops/coach.js';
+import { CoachUI } from './ui/coachui.js';
+import { explain, hitRegion } from './ui/explain.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -217,6 +220,7 @@ function buildMenu() {
   $('optFd').checked = store.get('fd', true);
   $('opt3d').checked = cockpit3d;
   $('optPanel').value = panelSize;
+  $('optCoach').value = coachUi.level;
   buildEnvMenu();
   updateSpeedsInfo();
 }
@@ -246,6 +250,7 @@ $('opt3d').onchange = (e) => { cockpit3d = e.target.checked; store.set('cockpit3
 $('optPanel').onchange = (e) => { panelSize = e.target.value; store.set('panelSize', panelSize); inst.scale = PANEL_SIZES[panelSize]; };
 $('optShake').onchange = (e) => { store.set('shake', e.target.value); };
 $('optTraffic').onchange = (e) => { store.set('traffic', e.target.value); };
+$('optCoach').onchange = (e) => setCoach(e.target.value);
 $('optTaxiIn').onchange = (e) => store.set('taxiIn', e.target.checked);
 $('optCruiseFf').onchange = (e) => store.set('cruiseFf', +e.target.value);
 $('optTodLead').onchange = (e) => store.set('todLead', +e.target.value);
@@ -278,6 +283,7 @@ async function startFlight() {
   ac.updateDerived();
   timeScale = 1;
   Object.assign(autoFf, { on: false, suppressed: false, done: false });
+  coach.reset(); coachUi.hide();
   taxiInPlanned = mode === 'route' && store.get('taxiIn', true);
   arrivalTried = false; parkedAt = 0; taxiOutStart = null;
   speeds = ac.speeds();
@@ -398,7 +404,9 @@ function handleAction(a) {
     case 'map': minimap.mode = (minimap.mode + 1) % 3; toast(['지도 끄기', '지도: 전체', '지도: 주변 60NM'][minimap.mode]); return;
   }
   if (running && !modalOpen && (a === 'pushback' || a === 'autoTaxi')) return taxiAction(a);
+  if (a === 'coachMode') { const L = ['full', 'tips', 'off']; setCoach(L[(L.indexOf(coachUi.level) + 1) % 3], true); return; }
   if (!running || modalOpen) return;
+  if (a === 'coachDo') { if (!paused) coachUi.run(); return; }
   if (fcuAction(a)) return;
   switch (a) {
     case 'pause': paused = !paused; $('pauseLabel').hidden = !paused; audio.mute(paused); break;
@@ -424,9 +432,9 @@ function handleAction(a) {
     case 'autobrake': c.autobrake = (c.autobrake + 1) % 4; toast('오토브레이크 ' + ['끔', 'LO', 'MED', 'MAX'][c.autobrake]); break;
     case 'timeUp': case 'timeDown': {
       const next = a === 'timeUp' ? Math.min(ac.wow ? 4 : 8, timeScale * 2) : Math.max(1, timeScale / 2);
-      if (next > 1 && !timeAccelAllowed()) { toast('시간 가속은 지상 2,500ft 이상 순항 중 또는 자동 지상 활주 중에만 가능합니다'); break; }
+      if (next > 1 && !timeAccelAllowed()) { toast(ac.wow ? '땅에서는 푸시백 · 자동 지상 활주(J) 중에만 빨리 감을 수 있습니다' : '땅에서 2,500 ft 이상 올라가면 빨리 감을 수 있습니다', 3500); break; }
       if (autoFf.on) { autoFf.on = false; autoFf.suppressed = true; }
-      timeScale = next; toast(timeScale > 1 ? `시간 ×${timeScale}` : '시간 정상'); break;
+      timeScale = next; toast(timeScale > 1 ? `${timeScale}배 빨리 감기` : '정상 속도'); updateNav(); break;
     }
   }
 }
@@ -446,7 +454,42 @@ const cpCtl = new CockpitControls(cockpit, renderer.domElement, {
   enabled: () => running && !modalOpen && !ac.crashed,
   manual: () => { if (taxi.auto) { taxi.auto = false; toast('추력 레버 조작 — 자동 지상 활주 해제'); } },
   click: () => audio.beep(1500, 0.02),
+  explain: (panel, [u, v]) => { const r = coachUi.level !== 'off' && hitRegion(panel, u, v); return r ? explain(r[0], explainCtx()) : null; },
 });
+
+/* 초보자 안내 */
+const coach = new Coach();
+let lastGuideInfo = null, coachT = 0;
+function explainCtx() { return { ac, ap, sp: speeds, ndRange, guide: lastGuideInfo }; }
+const coachUi = new CoachUI({
+  inst, dom: renderer.domElement, input, ctx: explainCtx, active: () => running && !modalOpen && !ac.crashed,
+  actions: { act: handleAction, fcu: fcuAction, setFlap }, onSkip: () => { coach.skip(); coachT = 1; },
+  beep: (tone) => { if (tone === 'do') audio.beep(1100, 0.06); else { audio.beep(1250, 0.12); setTimeout(() => audio.beep(1250, 0.12), 170); } },
+});
+coachUi.setLevel(store.get('coach', 'full'));
+function setCoach(level, note = false) {
+  coachUi.setLevel(level); store.set('coach', level); $('coachBtn').classList.toggle('on', level !== 'off'); $('optCoach').value = level;
+  if (note) toast({ full: '초보자 안내: 단계 안내 + 계기 설명', tips: '초보자 안내: 계기 설명만 (계기에 마우스를 올리세요)', off: '초보자 안내 끔 (O 키로 다시 켜기)' }[level], 2500);
+}
+setCoach(coachUi.level);
+/** 안내 갱신 (0.1초마다, 시간은 비행 시간 기준) */
+function updateCoach(dt) {
+  coachUi.tick(dt);
+  if (coachUi.level !== 'full' || !running || !monitor || ac.crashed) { coachUi.hide(); return; }
+  if (paused || modalOpen || (coachT += dt) < 0.1) return;
+  const before = coach.step?.id;
+  const out = coach.update(coachT * timeScale, { ac, ap, sp: speeds, taxi, flown: monitor.airborne, warnings: lastWarnings, atcWait: atc.enabled && !!atc.c && !atc.takeoffCleared,
+    ff: { scale: timeScale, auto: autoFf.on, allowed: timeAccelAllowed() } });
+  coachT = 0;
+  if (timeScale > 1 && !autoFf.on && out.step.id !== before && ['do', 'now', 'warn'].includes(out.step.tone)) { timeScale = 1; toast('할 일이 있어 정상 속도로 돌아왔습니다', 2500); updateNav(); }
+  coachUi.show(out);
+}
+$('ffBtn').onclick = () => {
+  $('ffBtn').blur(); if (!running || modalOpen) return;
+  if (timeScale < (ac.wow ? 4 : 8)) return handleAction('timeUp');
+  if (autoFf.on) { autoFf.on = false; autoFf.suppressed = true; }
+  timeScale = 1; toast('정상 속도'); updateNav();
+};
 let cpHinted = false;
 
 let toastTimer = null;
@@ -528,7 +571,7 @@ function processEvents() {
 let warnKey = '';
 function updateWarnings() {
   const ws = ac.crashed ? [] : ac.warnings();
-  if (!ac.crashed && running && terrainAhead()) ws.unshift({ id: 'TERRAIN', level: 'red', text: 'TERRAIN · PULL UP 지형 접근' });
+  if (!ac.crashed && running && ac.airTime > 6 && terrainAhead()) ws.unshift({ id: 'TERRAIN', level: 'red', text: 'TERRAIN · PULL UP 지형 접근' });
   lastWarnings = ws;
   const key = ws.map(w => w.id).join(',');
   if (key !== warnKey) {
@@ -664,12 +707,13 @@ function frame(now) {
   if (korea && world === korea) korea.updateBridges(frozen ? 0 : dt * timeScale, taxi);
   renderView(use3d);
 
-  const guide = computeGuide();
+  const guide = lastGuideInfo = computeGuide();
   const ndCtx = running ? { world, plan: ap.plan, ap, range: ndRange, airports: ndAirports(), wind: windInfo() } : null;
   inst.draw(ac, { view: rig.view, guide, speeds, ap, nd: ndCtx, panel3d: use3d }, frozen ? 0 : dt);
   if (use3d) {
     cockpit.update(ac, ap, inst, { guide, speeds, nd: ndCtx || { world, plan: null, ap, range: ndRange, airports: [] }, mcdu: mcduInfo() }, lastWarnings, dt, env);
   }
+  updateCoach(dt);
   rings.update(ac, ap.lastGuide ? ap.lastGuide.s : 0, running && !ac.crashed && !ac.wow);
   taxiGuide.update(taxi, dt);
   fcuT += dt; if (fcuT > 0.1) { fcuT = 0; updateFcu(); }
@@ -707,7 +751,7 @@ window.__kfs = {
   /** 테스트용 빨리 감기 (초) */
   weather, atc, failures, env, setEnv: (cfg) => Object.assign(envCfg, cfg),
   ff(sec) { const n = Math.round(sec / DT); for (let i = 0; i < n && !ac.crashed; i++) { ac.wind = weather.sample(DT, ac.altFt, Math.max(0, ac.ra), ac.hdgOffset || 0); ap.update(DT); taxi.preStep(DT, ac); ac.step(DT); taxi.postStep(DT, ac); if (i % 120 === 0) { ac.hdgOffset = hdgOffsetAt(); if (running && monitor) updateTaxi(1); } } processEvents(); },
-  taxi, tug, autoFf,
+  taxi, tug, autoFf, coach, coachUi,
 };
 
 /* ───────── 2단계 보조 기능 ───────── */
@@ -727,7 +771,8 @@ function terrainAhead() {
   for (const t of [10, 20, 30, 40]) {
     const x = ac.pos.x + ac.vel.x * t, z = ac.pos.z + ac.vel.z * t, y = ac.pos.y + ac.vel.y * t;
     const g = world.groundAt(x, z);
-    const margin = landing ? 30 : 150;
+    // 이륙 · 복행 직후에는 낮은 것이 당연하므로 여유를 현재 높이에 맞춰 줄임 (올라가는 길의 산은 그대로 경고)
+    const margin = landing ? 30 : ac.vel.y > 1 ? clamp(ac.ra * 0.5, 8, 150) : 150;
     if (y - g < margin && !(landing && nearRunway(x, z))) return true;
   }
   return false;
@@ -737,9 +782,9 @@ function nearRunway(x, z) {
   return false;
 }
 function updateNav() {
-  const box = $('navBox'), tb = $('timeBox');
-  tb.hidden = timeScale <= 1;
-  tb.textContent = `시간 ×${timeScale}` + (autoFf.on ? ` · 자동 (T/D까지 ${Math.max(0, Math.round(autoFf.tSec / 60))}분)` : '');
+  const box = $('navBox'), fb = $('ffBtn');
+  fb.classList.toggle('on', timeScale > 1); fb.classList.toggle('dim', timeScale <= 1 && !(running && timeAccelAllowed()));
+  fb.textContent = timeScale > 1 ? `⏩ ${timeScale}배` + (autoFf.on ? ` 자동 · 강하까지 ${Math.max(0, Math.round(autoFf.tSec / 60))}분` : '') : '⏩ 빨리 감기';
   if (!(running && mode === 'route' && korea && world === korea) || (taxi.active && ac.wow)) { box.hidden = true; return; }
   const nv = korea.nav(ac.pos, route.dest);
   const brg = Math.round(trueToMag(nv.brgTrue));
@@ -747,7 +792,7 @@ function updateNav() {
   const ete = nv.distNm / gs * 60;
   const tod = Math.max(0, (ac.altFt - nv.ap.elevFt - 3000) / 1000 * 3 + 10);   // 3NM/1000ft 강하 + 10NM
   box.hidden = false;
-  box.style.top = '52px'; box.style.right = '10px'; box.style.left = 'auto';
+  box.style.top = '90px'; box.style.right = '10px'; box.style.left = 'auto';
   box.innerHTML = `목적지 <b>${nv.ap.short} ${nv.ap.icao}</b> · RWY ${route.destRwy}<br>` +
     `거리 <b>${nv.distNm.toFixed(0)} NM</b> · 방위 <b>${String(brg).padStart(3, '0')}°</b> (현재 ${String(Math.round(ac.dispHeading)).padStart(3, '0')}°)<br>` +
     `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'} · 강하 시작 약 ${Math.round(tod)} NM 전` +
@@ -1160,6 +1205,6 @@ function updateCruiseFf() {
   if (autoFf.suppressed && !cruising) autoFf.suppressed = false;
   if (!autoFf.on && !autoFf.suppressed && cruising && tSec > lead + 30 && timeScale < max) {
     autoFf.on = true; timeScale = max;
-    toast(`순항 고도 도달 — 자동 빨리 감기 ×${max}. T/D ${lead / 60}분 전에 정상 속도로 돌아옵니다 (= / - 로 직접 조절 가능)`, 6000);
+    toast(`순항 고도 도달: 자동으로 ${max}배 빨리 감습니다. 강하 ${lead / 60}분 전에 정상 속도로 돌아옵니다 (화면 위 ⏩ 버튼으로 조절)`, 6000);
   }
 }

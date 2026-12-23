@@ -67,6 +67,7 @@ export class Input {
     const code = e.code;
     const flightKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'PageUp', 'PageDown', 'Slash'];
     if (flightKeys.includes(code)) e.preventDefault();
+    if (code === 'Enter' && !e.target?.closest?.('.modal')) e.preventDefault();     // 비행 중 Enter는 안내 창 전용
     if (down) {
       if (this.keys.has(code)) return;      // 키 반복 무시
       this.keys.add(code);
@@ -77,7 +78,7 @@ export class Input {
   keyPress(code, shift) {
     const m = {
       KeyF: 'flapDown', KeyR: 'flapUp', KeyG: 'gear', KeyV: 'view', KeyT: 'reverse',
-      KeyP: 'pause', KeyN: 'parking',
+      Enter: 'coachDo', KeyO: 'coachMode', KeyP: 'pause', KeyN: 'parking',
       Digit1: 'thrIdle', Digit2: 'thrCl', Digit3: 'thrMct', Digit4: 'thrToga',
       Escape: 'menu', KeyH: 'help', KeyI: 'hud', KeyM: 'map',
       Equal: 'timeUp', NumpadAdd: 'timeUp', Minus: 'timeDown', NumpadSubtract: 'timeDown',

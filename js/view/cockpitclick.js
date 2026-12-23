@@ -8,6 +8,8 @@ const PULL = '왼쪽 클릭: 누름 · 오른쪽 클릭: 당김 · 휠: 값 변�
 const BLOCK = 0.04;      // 이만큼(m) 이상 앞에 다른 부품이 있으면 가려진 것으로 봄
 const CLICK_PX = 5;      // 이보다 적게 움직이면 클릭, 더 움직이면 둘러보기
 
+const scr = (h) => !!h && h.id.startsWith('scr:');      // 계기 화면: 누르는 곳이 아니라 설명만
+
 export class CockpitControls {
   /** api: { ac, ap, enabled(), act(name), fcu(name, shift), setFlap(n), manual(), ndRange(), toast(text), click() } */
   constructor(cockpit, dom, api) {
@@ -21,7 +23,7 @@ export class CockpitControls {
     on('pointercancel', () => { this.press = this.drag = null; });
     on('pointerleave', () => { if (!this.drag) { this.mouse = null; this.set(null); } });
     on('wheel', (e) => this.onWheel(e));
-    on('dblclick', (e) => { if (this.live() && this.pickAt(e.clientX, e.clientY)) e.stopImmediatePropagation(); });
+    on('dblclick', (e) => { const h = this.live() && this.pickAt(e.clientX, e.clientY); if (h && !scr(h)) e.stopImmediatePropagation(); });
   }
   live() { return this.c.ready && this.c.root.visible && this.api.enabled(); }
 
@@ -31,12 +33,13 @@ export class CockpitControls {
     this.ray.setFromCamera(new THREE.Vector2(x / window.innerWidth * 2 - 1, 1 - y / window.innerHeight * 2), cam);
     const { origin: o, direction: d } = this.ray.ray; let best = null, bt = Infinity;
     for (const h of this.c.hots) {
-      let t;
+      let t; if (h.id.startsWith('scr:') && !this.api.explain) continue;
       if (h.grip) { const p = this.gripPos(h).sub(o); t = p.dot(d); if (t <= 0 || p.lengthSq() - t * t > h.r * h.r) continue; t -= h.r; }
       else {
         this.m.copy(h.m).invert(); const lo = o.clone().applyMatrix4(this.m), ld = d.clone().transformDirection(this.m);
         if (ld.z >= -1e-4) continue; t = -lo.z / ld.z;
         if (t <= 0 || Math.abs(lo.x + ld.x * t) > h.w / 2 || Math.abs(lo.y + ld.y * t) > h.h / 2) continue;
+        if (scr(h)) h.uv = [(lo.x + ld.x * t) / h.w + 0.5, 0.5 - (lo.y + ld.y * t) / h.h];
       }
       if (t < bt) { bt = t; best = h; }
     }
@@ -64,7 +67,7 @@ export class CockpitControls {
   onDown(e) {
     if (!this.live() || (e.button !== 0 && e.button !== 2)) return;
     this.mouse = { x: e.clientX, y: e.clientY };
-    const h = this.pickAt(e.clientX, e.clientY); this.set(h); this.press = null; if (!h) return;
+    const h = this.pickAt(e.clientX, e.clientY); this.set(scr(h) ? null : h); this.press = null; if (!h || scr(h)) return;
     this.press = { h, x: e.clientX, y: e.clientY, button: e.button };
     if (e.button === 0 && DRAG[h.id]) { e.stopImmediatePropagation(); this.dom.setPointerCapture(e.pointerId); this.drag = { h, y: e.clientY, v: DRAG[h.id].get(this.api), moved: false }; }
   }
@@ -114,12 +117,12 @@ export class CockpitControls {
 
   /* ── 표시 ── */
   set(h) {
-    if (h === this.hover) { if (h) this.placeTip(); return; }
-    this.hover = h; this.dom.style.cursor = h ? (DRAG[h.id] ? 'ns-resize' : 'pointer') : '';
+    if (h === this.hover && !scr(h)) { if (h) this.placeTip(); return; }
+    this.hover = h; this.dom.style.cursor = h && !scr(h) ? (DRAG[h.id] ? 'ns-resize' : 'pointer') : '';
     if (h) this.showTip(); else this.tip.hidden = true;
   }
   showTip() {
-    const h = this.hover; if (!h || !this.mouse) return; const [title, state, how] = info(h.id, this.api);
+    const h = this.hover; if (!h || !this.mouse) return; const d = scr(h) ? this.api.explain(h.id.slice(4), h.uv) : info(h.id, this.api); if (!d) { this.tip.hidden = true; return; } const [title, state, how] = d;
     this.tip.replaceChildren(...[['b', title], ['span', state], ['small', how]].filter(q => q[1]).map(([t, x]) => { const el = document.createElement(t); el.textContent = x; return el; }));
     this.tip.hidden = false; this.placeTip();
   }
@@ -134,7 +137,7 @@ export class CockpitControls {
     const r = c.cam, sig = [r.rotation.x, r.rotation.y, r.fov].map(v => v.toFixed(3)).join();
     if (sig !== this.lookSig) { this.lookSig = sig; if (this.mouse && !this.press && !this.drag) this.set(this.pickAt(this.mouse.x, this.mouse.y)); }
     if ((this.tipT += dt) > 0.25) { this.tipT = 0; if (this.hover) this.showTip(); }
-    const h = this.hover, k = c.mark; k.visible = !!h; if (!h) return;
+    const h = this.hover, k = c.mark; k.visible = !!h && !scr(h); if (!k.visible) return;
     if (h.grip) { k.position.copy(this.gripPos(h)); k.quaternion.copy(r.quaternion); k.scale.set(h.r * 2, h.r * 2, 1); }
     else { h.m.decompose(k.position, k.quaternion, k.scale); k.scale.set(h.w, h.h, 1); }
   }

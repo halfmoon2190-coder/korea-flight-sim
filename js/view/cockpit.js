@@ -147,7 +147,7 @@ export class Cockpit {
       ewd: this.screen('ewd', res, res, 7, (d, x) => { d.g.setTransform(1, 0, 0, 1, 0, 0); x.inst.drawSystems(d.g, 0, 0, d.w, d.h, x.ac, x.speeds); }),
       sd: this.screen('sd', res, res, 2, (d, x) => drawSD(d.g, d.w, x.ac, x.warnings)),
     };
-    for (const k in spots) { const s = k === 'sd' ? 0.222 : S; for (const [x, y] of spots[k]) bezel(x, y, s, 0.018); this.add(this.quads(spots[k].map(([x, y]) => [M(x, y, 0.009), s, s])), mats[k]); }
+    for (const k in spots) { const s = k === 'sd' ? 0.222 : S; for (const [x, y] of spots[k]) { bezel(x, y, s, 0.018); this.hot('scr:' + (k === 'ewd' ? 'sys' : k), M(x, y, 0.009), s, s); } this.add(this.quads(spots[k].map(([x, y]) => [M(x, y, 0.009), s, s])), mats[k]); }
     bezel(-0.215, 0.15, 0.1, 0.013);
     this.add(this.quads([[M(-0.215, 0.15, 0.009), 0.1, 0.1]]), this.screen('isis', 192, 192, 6, (d, x) => drawISIS(d.g, d.w, x.ac)));
     // 기어 레버 · 표시등

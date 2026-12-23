@@ -136,14 +136,14 @@ export class Autopilot {
     }
     // 복행 (Go-around): 접근 중 추력 레버 TOGA
     const inApp = ['G/S', 'G/S*', 'LAND', 'FLARE'].includes(this.vert) ||
-      (c.flapLever >= 1 && ac.raFt < 2500 && this.lastGuide && this.lastGuide.toRwy < 15 * NM);
+      (c.flapLever >= 1 && ac.raFt < 4500 && this.lastGuide && this.lastGuide.toRwy < 15 * NM);
     if (!ac.wow && lev > 0.99 && this.vert !== 'SRS' && inApp && ac.airTime > 10) {
       this.setVert('SRS'); this.ga = true; this.gaSpd = Math.round(Math.max(sp.vapp, ac.ias));
       this.setLat('GA TRK'); this.trkHold = ac.track;
       this.armed = { nav: false, loc: false, gs: false };
       if (this.athr) { this.athr = false; this.athrArmed = true; }
       const elevFt = this.app ? this.app.end.thr.y / FT : 0;
-      this.fcu.alt = Math.max(this.fcu.alt, Math.round((elevFt + 3000) / 100) * 100);
+      this.fcu.alt = Math.max(this.fcu.alt, Math.round(Math.max(elevFt + 3000, ac.altFt + 1000) / 100) * 100);     // 높은 곳에서 복행해도 올라갈 여유를 둠
       this.events.push('go_around');
     }
     if (this.vert !== 'SRS') this.ga = false;

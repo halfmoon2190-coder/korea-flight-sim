@@ -76,6 +76,15 @@
 - `data/terrain/`: 높이맵 PNG(값 = (고도+500)×4, R상위·G하위 바이트). `node tools/build-terrain.mjs`로 재생성(AWS Terrain Tiles)
 - `vendor/three.module.min.js`: three.js r170 (빌드 도구 없음, ES 모듈 직접 로드)
 
+- 초보자 안내(2026-12, 사용자 요청): `store 'coach'` full(단계 안내+계기 설명, 기본)/tips(설명만)/off. O 키 · 화면 위 '안내' 버튼 · 메뉴로 전환
+  - `js/ops/coach.js` `Coach.update(dt, x)` → `{step, fly}`(그래픽 없음). 푸시백 ~ 게이트 주기까지 지금 할 일 하나, 직접 조종 때 방향키 힌트(예측값 기준, 톡톡 누르기), 플레어 · 복행 권고
+  - `js/ui/coachui.js`: 안내 창(#coach) · 가운데 큰 신호(#coachCue) · 방향 힌트(#coachFly) · 계기 강조 테두리 · 설명 풍선(#exTip). Enter = [대신 하기]
+  - `js/ui/explain.js`: 계기 구역 표(한 변 비율)와 한글 설명 · FMA 약어 풀이 · FCU 버튼 설명. **instruments.js · nd.js 배치를 바꾸면 `REGIONS`도 맞출 것**
+  - 3D 조종석은 `cockpit.hot('scr:pfd'…)` 화면 구역으로 같은 설명을 `#cpTip`에 표시(클릭 대상 아님)
+  - `tools/coachtest.js`: 안내에 나온 키만 누르는 가상의 초보자가 이륙 · 자동/직접 착륙 · 복행을 끝내는지 검사(-v 로 과정 출력). 안내 문구나 조건을 바꾸면 반드시 실행
+- 빨리 감기 버튼 `#ffBtn`(2→4→8배→정상). `=`/`-` 키 · 순항 자동 빨리 감기와 같은 `timeScale` 사용. 할 일이 생기면 정상 속도로 돌아옴
+- 화면 위 알림은 `#topStack`에 쌓임(경고 → 큰 신호 → 방향 힌트 → toast). 지형 경고는 이륙 후 6초간, 상승 중 저고도에서는 여유를 줄여 오경보 방지
+
 ## 좌표 · 단위 규칙
 - 월드: x=동, y=위, z=남(북=−z), m. 기체 로컬: x=오른쪽, y=위, z=꼬리(기수=−z). 각속도 로컬 w=(q, −r, −p).
 - `ac.heading`은 **지도 격자 기준**, 화면 표시는 `ac.dispHeading`(= 격자 + 수렴각 + 자북편차). FCU HDG는 자북 기준.
@@ -89,6 +98,7 @@ node tools/simtest.js  # 비행 물리 18항목
 node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→김해 실제 지형 자동비행 (약 28항목, 수 초)
 node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항, OSM 자료 사용)
 node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
+node tools/coachtest.js        # 초보자 안내대로 비행하면 착륙까지 되는지
 ```
 브라우저 확인은 로컬 서버(`python -m http.server`)를 띄운 뒤 Playwright로 `window.__kfs` 디버그 API를 사용
 (`setRoute`, `setScenario`, `setEnv`, `startFlight`, `ff(초)` 빨리 감기, `rig.set(view)`, `taxi`, `autoFf` 등).

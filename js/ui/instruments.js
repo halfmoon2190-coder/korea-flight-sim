@@ -30,7 +30,7 @@ export class Instruments {
     const g = this.ctx;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
-    if (!this.visible) return;
+    if (!this.visible) { this.lay = this.panelRect = null; return; }
     const { view, guide, speeds } = ctx2;
     this.ap = ctx2.ap || null;
 
@@ -40,7 +40,7 @@ export class Instruments {
       this.trend += (a * 10 - this.trend) * Math.min(1, dt * 2);
     }
     this.lastIas = ac.ias;
-    if (ctx2.panel3d) { this.panelRect = null; return; }      // 3D 조종석: 계기는 3D 화면에 그림
+    if (ctx2.panel3d) { this.panelRect = this.lay = null; return; }      // 3D 조종석: 계기는 3D 화면에 그림
 
     const withNd = !!ctx2.nd;
     const S = Math.round(clamp(Math.min(this.h * this.scale, (this.w - 40) / (withNd ? 3.1 : 2.3)), 150, 350));
@@ -56,6 +56,7 @@ export class Instruments {
 
     this.drawPFD(g, x0 + pad, y0 + pad, S, ac, guide, speeds);
     let sx = x0 + pad * 2 + S;
+    this.lay = { S, pfd: [x0 + pad, y0 + pad], nd: withNd ? [sx, y0 + pad] : null, sys: withNd ? [sx + S + pad, y0 + pad] : null };     // 마우스 설명용 위치
     if (withNd) { drawND(g, sx, y0 + pad, S, ac, ctx2.nd); sx += S + pad; }
     this.drawSystems(g, sx, y0 + pad, sysW, S, ac, speeds);
     this.panelRect = { x: x0, y: y0, w: panelW, h: panelH };
