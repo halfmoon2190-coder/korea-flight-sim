@@ -1,5 +1,5 @@
 // 한반도 지형: 높이맵 로딩 · 샘플링 · 공항 평탄화 · LOD 청크 메쉬 · 색상
-import { groundDetail, blot } from './textures.js';
+import { groundDetail, grassUniform, blot } from './textures.js';
 import * as THREE from '../../vendor/three.module.min.js';
 import { toWorld, toLatLon } from '../geo/proj.js';
 
@@ -171,8 +171,29 @@ export function terrainColor(h, slope, x, z, aw, out) {
 /* ───────── LOD 청크 관리 ───────── */
 const CHUNK = 16000;   // 청크 크기 m
 
+// 위성사진 조각(data/sat, tools/build_sat.py): 청크 하나에 사진 한 장. 사진이 도착하면 그 청크의 재질만 바꿔 끼움
+const ANISO = { low: [2, 1], medium: [4, 2], high: [8, 4] };   // 비스듬히 볼 때 선명도 [사진, 무늬] — 땅을 그리는 시간에 크게 영향
+const SAT_MEAN = 0.866;   // detailTexture 평균값 — 사진 밝기가 달라지지 않게 나눠 줌
+function satMaterial(tex, map, quality) {
+  const m = new THREE.MeshLambertMaterial({ map }), low = quality === 'low', grass = grassUniform();
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uSat = { value: tex }; s.uniforms.uGrass = grass;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvSat = position.xz / ${CHUNK.toFixed(1)};`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat; uniform sampler2D uSat; uniform sampler2D uGrass;')
+      .replace('#include <map_fragment>', `float dM = texture2D(map, vMapUv).r - ${SAT_MEAN};
+        float gN = ${low ? '0.0' : 'texture2D(uGrass, vMapUv * 26.0).r - 0.5'};
+        // 사진(10m 화소)을 무늬만큼 살짝 흔들어 읽음: 가까이서 번져 보이는 경계가 풀 · 흙 경계처럼 또렷해짐 (멀면 무늬가 평균이 되어 영향 없음)
+        diffuseColor.rgb *= texture2D(uSat, vSat + vec2(gN * 14.0 + dM * 50.0, dM * 70.0 - gN * 12.0) / ${CHUNK.toFixed(1)}).rgb;
+        diffuseColor.rgb *= (1.0 + dM * 0.9) * (1.0 + gN * vec3(0.7, 0.58, 0.62));`);
+  };
+  m.customProgramCacheKey = () => 'sat' + low;
+  return m;
+}
+
 export class TerrainRenderer {
-  constructor(terrain, quality) {
+  constructor(terrain, quality, sat = null) {
+    this.sat = sat; this.satOn = true; this.photos = new Map();          // 청크 키 → { mat, tex } | 'loading' | 'ready' 대기
+    this.ready = [];
     this.t = terrain;
     this.group = new THREE.Group();
     this.quality = quality;
@@ -181,6 +202,7 @@ export class TerrainRenderer {
     this.indexCache = new Map();
     const tex = detailTexture();
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
+    this.detail = tex; tex.anisotropy = ANISO[quality]?.[1] ?? 2;
     if (quality !== 'low') groundDetail(this.mat);
     this.radius = quality === 'low' ? 55000 : quality === 'medium' ? 75000 : 95000;
   }
@@ -199,7 +221,33 @@ export class TerrainRenderer {
     return this.t.details.some(g => lat > g.lat0 - 0.15 && lat < g.lat1 + 0.15 && lon > g.lon0 - 0.15 && lon < g.lon1 + 0.15);
   }
 
+  /** 사진 조각 받기 (이미 받았거나 받는 중이면 같은 약속을 돌려줌) */
+  loadPhoto(key) {
+    const f = this.sat?.tiles?.[key]; if (!f) return null;
+    if (this.photos.has(key)) return this.photos.get(key).done;
+    const p = { mat: null }; this.photos.set(key, p);
+    p.done = (async () => {
+      const r = await fetch('data/sat/' + f); if (!r.ok) throw new Error(f);
+      const o = { colorSpaceConversion: 'none' }, bmp = await createImageBitmap(await r.blob(), this.quality === 'low' ? { ...o, resizeWidth: 800, resizeHeight: 800, resizeQuality: 'medium' } : o);
+      if (this.photos.get(key) !== p) return bmp.close();                  // 그사이 멀어짐
+      const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO[this.quality]?.[0] ?? 4; t.needsUpdate = true;
+      p.tex = t; p.mat = satMaterial(t, this.detail, this.quality); this.ready.push(key);
+    })().catch(() => { p.failed = true; });                                // 실패하면 기존 색으로 계속
+    return p.done;
+  }
+  dropPhoto(key) { const p = this.photos.get(key); if (!p) return; this.photos.delete(key); p.mat?.dispose(); if (p.tex) { p.tex.dispose(); p.tex.image?.close?.(); } }
+  matFor(key) { return (this.satOn && this.photos.get(key)?.shown && this.photos.get(key).mat) || this.mat; }
+  /** 도착한 사진을 화면에 적용 (한 번에 max장: 그래픽 카드로 보내는 시간을 나눔) */
+  showPhotos(max = 1) { for (; max > 0 && this.ready.length; max--) { const k = this.ready.shift(), p = this.photos.get(k); if (!p?.mat) continue; p.shown = true; const c = this.chunks.get(k); if (c) c.mesh.material = this.matFor(k); } }
+  setSat(on) { this.satOn = on; for (const [k, c] of this.chunks) { if (on) this.loadPhoto(k); c.mesh.material = this.matFor(k); } }
+  /** 출발 전에 주변 사진을 미리 받음 */
+  preload(pos, r = 26000) {
+    if (!this.satOn || !this.sat) return null;
+    return Promise.all(Object.keys(this.sat.tiles).filter(k => { const [i, j] = k.split(',').map(Number); return Math.hypot((i + 0.5) * CHUNK - pos.x, (j + 0.5) * CHUNK - pos.z) < r; }).map(k => this.loadPhoto(k)));
+  }
+
   update(camPos, budgetMs = 6) {
+    this.showPhotos(budgetMs > 1e6 ? 99 : 1);
     const r = this.radius + Math.min(40000, Math.max(0, camPos.y) * 3);
     const b = this.t.bounds;
     const i0 = Math.floor(Math.max(b.x0, camPos.x - r) / CHUNK), i1 = Math.floor(Math.min(b.x1, camPos.x + r) / CHUNK);
@@ -218,7 +266,7 @@ export class TerrainRenderer {
       if (!ch || ch.lod !== lod) jobs.push({ key, i, j, lod, dist, ch });
     }
     for (const [key, ch] of this.chunks) {
-      if (!want.has(key)) { this.group.remove(ch.mesh); ch.mesh.geometry.dispose(); this.chunks.delete(key); }
+      if (!want.has(key)) { this.group.remove(ch.mesh); ch.mesh.geometry.dispose(); this.chunks.delete(key); this.dropPhoto(key); }
     }
     jobs.sort((a, b) => (a.ch ? 1 : 0) - (b.ch ? 1 : 0) || a.dist - b.dist);
     const t0 = performance.now();
@@ -312,7 +360,8 @@ export class TerrainRenderer {
     let mesh;
     if (old) { mesh = old.mesh; mesh.geometry.dispose(); mesh.geometry = g; }
     else {
-      mesh = new THREE.Mesh(g, this.mat);
+      if (this.satOn) this.loadPhoto(key);
+      mesh = new THREE.Mesh(g, this.matFor(key));
       mesh.position.set(ox, 0, oz);
       mesh.receiveShadow = this.quality !== 'low';
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();

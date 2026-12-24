@@ -59,6 +59,7 @@ A320급 협동체 쌍발기의 공개 성능 수준을 참고한 가상 기체�
 - 지형 고도: [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen Terrarium).
   포함 자료: SRTM (NASA), GMTED2010 (USGS), ETOPO1 (NOAA) 등 — 각 자료의 출처 표기 조건에 따름
 - 공항 · 활주로 좌표: [OurAirports](https://ourairports.com/data/) — 퍼블릭 도메인
+- 제주 위성사진: Contains modified Copernicus Sentinel data 2024 (Sentinel-2 L2A, AWS 공개 자료) — `tools/build_sat.py`로 보정 · 분할
 - 공항 유도로 · 계류장 · 건물 · 탑승교 · 주기장: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) — [ODbL 1.0](https://opendatacommons.org/licenses/odbl/).
   `data/osm-raw/`(Overpass 원본) → `python3 tools/build_osm.py --raw data/osm-raw` → `data/osm/<ICAO>.json`. 원본은 `tools/osm-export.html`에서 받습니다.
 - OSM 자료가 없는 부분(김해 터미널 건물, 제주 주기장 번호)과 도시 위치는 근사값이며, OSM 자료가 없으면 공항 배치 전체를 근사 배치로 대체합니다. 관제 주파수 · 교신 내용은 가상입니다. 항공 운항에 사용할 수 없습니다.

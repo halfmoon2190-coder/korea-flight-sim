@@ -49,7 +49,8 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     ap.net = new TaxiNet(ap); ap.geo.extraPads = taxiPads(ap.net);
   });
   const terrain = new Terrain(hm, airports);
-  const tr = new TerrainRenderer(terrain, quality);
+  const sat = await fetch('data/sat/index.json').then(r => r.ok ? r.json() : null).catch(() => null);   // 위성사진 (있는 지역만)
+  const tr = new TerrainRenderer(terrain, quality, sat);
   const group = new THREE.Group();
   group.add(tr.group);
 
@@ -91,6 +92,9 @@ export async function createKoreaWorld(scene, quality, onProgress) {
       return best;
     },
     prime(camPos) { tr.prime(camPos); },
+    setSat(on) { tr.setSat(on); },
+    /** 출발지 주변 위성사진 미리 받기 (늦으면 기다리지 않음) */
+    preload(icao, ms = 5000) { const p = tr.preload(airports.find(a => a.icao === icao).geo.pos); return p && Promise.race([p, new Promise(r => setTimeout(r, ms))]); },
     setNight(on) { cities.lights.visible = on; },
     /** 계류장 투광등 밝기 0~1 (가까운 주기장까지 거리) */
     floodAt(p) {

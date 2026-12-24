@@ -173,6 +173,7 @@ export function pavementMaterial(params, { macro = 0.5, flood = null } = {}) {
 }
 
 /** 잔디 · 땅의 가까운 질감: 지형 재질에 덧씌움 (먼 곳은 밉맵 평균 0.5라 영향 없음) */
+export const grassUniform = () => ({ value: grassNoise() });
 export function groundDetail(mat) {
   const g = { value: grassNoise() };
   mat.onBeforeCompile = (s) => {

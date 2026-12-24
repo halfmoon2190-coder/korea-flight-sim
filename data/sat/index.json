@@ -1,0 +1,27 @@
+{
+ "chunk": 16000,
+ "source": "Contains modified Copernicus Sentinel data",
+ "regions": {
+  "RKPC": {
+   "date": "2024-05-16",
+   "name": "제주"
+  }
+ },
+ "tiles": {
+  "-8,16": "RKPC_-8_16.jpg",
+  "-8,17": "RKPC_-8_17.jpg",
+  "-8,18": "RKPC_-8_18.jpg",
+  "-7,15": "RKPC_-7_15.jpg",
+  "-7,16": "RKPC_-7_16.jpg",
+  "-7,17": "RKPC_-7_17.jpg",
+  "-6,15": "RKPC_-6_15.jpg",
+  "-6,16": "RKPC_-6_16.jpg",
+  "-6,17": "RKPC_-6_17.jpg",
+  "-5,15": "RKPC_-5_15.jpg",
+  "-5,16": "RKPC_-5_16.jpg",
+  "-5,17": "RKPC_-5_17.jpg",
+  "-4,15": "RKPC_-4_15.jpg",
+  "-4,16": "RKPC_-4_16.jpg",
+  "-4,17": "RKPC_-4_17.jpg"
+ }
+}

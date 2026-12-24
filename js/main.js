@@ -142,6 +142,7 @@ async function ensureKorea() {
   if (korea) return korea;
   $('loadingTerrain').hidden = false;
   korea = await createKoreaWorld(scene, quality, (f) => { $('loadBar').style.width = Math.round(f * 100) + '%'; });
+  korea.setSat(store.get('sat', true));
   scene.add(korea.group);
   minimap.setTerrain(korea);
   $('loadBar').style.width = '100%';
@@ -184,6 +185,7 @@ function buildRouteMenu() {
   if (b.note) info += `<br>※ ${b.short}: ${b.note}`;
   $('routeInfo').innerHTML = info;
   $('optTraffic').value = store.get('traffic', 'normal');
+  $('optSat').checked = store.get('sat', true);
   $('optShake').value = store.get('shake', 'normal');
   $('optTaxiIn').checked = store.get('taxiIn', true);
   $('optCruiseFf').value = String(store.get('cruiseFf', 4));
@@ -251,6 +253,7 @@ $('optGuide').onchange = (e) => { store.set('guide', e.target.checked); rings.en
 $('optFd').onchange = (e) => { store.set('fd', e.target.checked); ap.fd = e.target.checked; };
 $('opt3d').onchange = (e) => { cockpit3d = e.target.checked; store.set('cockpit3d_v2', cockpit3d); };
 $('optPanel').onchange = (e) => { panelSize = e.target.value; store.set('panelSize', panelSize); inst.scale = PANEL_SIZES[panelSize]; };
+$('optSat').onchange = (e) => { store.set('sat', e.target.checked); korea?.setSat(e.target.checked); };
 $('optShake').onchange = (e) => { store.set('shake', e.target.value); };
 $('optTraffic').onchange = (e) => { store.set('traffic', e.target.value); };
 $('optCoach').onchange = (e) => setCoach(e.target.value);
@@ -264,6 +267,7 @@ async function startFlight() {
   menuLive = planned = null;
   if (mode === 'route') {
     await ensureKorea();
+    if (route.start !== 'cruise') await korea.preload(route.start === 'gate' || route.start === 'takeoff' ? route.dep : route.dest);
     setWorld(korea);
     if (!briefRes || briefKey !== routeKey()) recomputeBrief();
     applyBrief();
