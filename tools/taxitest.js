@@ -62,6 +62,7 @@ function sceneryClearance() {
     const ap = prepare(AIRPORTS.find(a => a.icao === icao)), P = ap.geo.runways[0].center, N = ap.net, E = N.edges.map(e => [N.nodes[e.a], N.nodes[e.b]]), bad = [], tall = []; let n = 0, trees = 0, badT = 0;
     const clear = (p, r) => { for (const w of ap.geo.runways) if (seg(p, w.A, w.B) < 75 + r) return '활주로'; for (const [a, b] of E) if (seg(p, a, b) < 25 + r) return '유도로'; return N.stands.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 30 + r) ? '게이트' : null; };
     for (const [k, f] of Object.entries(ix.tiles)) {
+      if (!f.startsWith(icao + '_')) continue;
       const [i, j] = k.split(',').map(Number), raw = readFileSync(new URL(f + '.bin', dir)), L = decodeBuildings(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); n += L.length;
       for (const b of L) {
         const p = { x: i * C + b.x, z: j * C + b.z }; if (Math.hypot(p.x - P.x, p.z - P.z) > 9000) continue;

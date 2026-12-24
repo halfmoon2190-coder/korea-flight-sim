@@ -74,7 +74,7 @@
   - 활주로 · 유도로 자리는 주변 풀색으로 메움(`pave_mask`). 바다색은 terrain.js `C` · `rawHeight`와 같은 식이므로 그쪽을 바꾸면 다시 만들 것. `MAP_MEAN` = terrain.js `SAT_MEAN`
   - terrain.js `satMaterial()`: 사진 + 무늬 2장 읽기(무늬로 읽는 위치를 흔들어 가까이서 덜 흐리게). 사진은 청크가 보일 때 받고 멀어지면 버림, 한 프레임에 1장씩 적용. 못 받으면 기존 색 그대로
   - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/1 · 8/4로 둠
-  - 메뉴 `store 'sat'`(기본 켬, 바로 적용). 출처 표기 필수: "Contains modified Copernicus Sentinel data 2024"
+  - 메뉴 `store 'sat'`(기본 켬, 바로 적용). 출처 표기 필수: "Contains modified Copernicus Sentinel data 2022, 2024, 2026"
 - 입체 나무 · 집(2026-12, 사용자 승인: 제주 시험 → 괜찮으면 인천 · 김해로): `data/scenery/<지역>_<i>_<j>.bin`(건물 9바이트씩) · `.png`(숲 1비트, 10m) + `index.json`, 제주 8.6만 채 1.6MB
   - 건물 = Overture Maps(OSM + 동아시아 건물 자료) 실제 위치 · 크기 · 방향, 높이와 지붕색은 대부분 추정. 숲 = ESA WorldCover 2021. 출처 표기 필수(fly.html · index.html · README). 배포판(release) 이름은 두어 달마다 지워지므로 `REL`을 최신으로 바꿀 것
   - 만들기: `python3 tools/build_scenery.py RKPC --cache <임시 폴더>` (pyarrow shapely requests 추가 필요, S3에서 직접 받기 가능 · 1분 이내). 지역 = build_sat.py `REGIONS`
@@ -84,13 +84,21 @@
   - 비용(소프트웨어 렌더링 960×540, 없음→보통): 5NM 외부 351→437ms, 2,500m 앞 조종석 225→310ms. **사용자 PC에서 첫 버전(보통 고정)은 60→약 35fps로 떨어짐**
 - 풍경 경량화(2026-12, 위 35fps 때문): 사용자 PC에서 약 50fps(풍경이 하한 30%까지 줄어든 상태) → 나무 · 집보다 나머지가 무거움 → 아래 2차
   - `Scenery.govern(fps, lo, hi)`: 메뉴 '자동'일 때 main.js가 1초마다 fps를 넘기면 `LEVELS`(보이는 거리 배율, 화면 해상도 배율) 단계를 옮김. 55 미만 2번이면 내리고 58.5 이상 8번이면 올림(3D 조종석은 40/50), 올렸다가 느려지면 3분간 그 단계 유지. `store 'gfxLevel'`에 기억, 처음 3단계. fps 아래에 '풍경 N% 선명 N%'
-  - 2차(사용자 PC 결과는 확인 전): 2.5km 밖 땅은 `markFar()`가 정점 깊이 재질(`depth.js` `farVersion`)로 바꿈, 잔디 무늬는 textureLod(textureGrad는 내장 그래픽에서 느림), 해상도 배율은 `renderView()`에서 적용(계기 · 글씨는 별도라 그대로, 3D 조종석 제외)
+  - 2차(사용자 PC 제주 착륙 55fps 이상 유지 확인): 2.5km 밖 땅은 `markFar()`가 정점 깊이 재질(`depth.js` `farVersion`)로 바꿈, 잔디 무늬는 textureLod(textureGrad는 내장 그래픽에서 느림), 해상도 배율은 `renderView()`에서 적용(계기 · 글씨는 별도라 그대로, 3D 조종석 제외)
   - 계기판 캔버스는 계기판 크기만(`inst.layout()`), 창틀은 `#hudFrame`에 한 번만 그림. PFD 초당 30번, ND · 엔진은 번갈아 15번
   - 메뉴 '⏱ 그래픽 측정'(`js/ui/gfxtest.js`): 부분별로 꺼 보며 한 장 그리는 시간을 잼 → **사용자 PC에서 무엇이 무거운지 알려면 이 결과를 받을 것**
   - 소프트웨어 렌더링 2.5km 앞 2D 조종석: 풍경 30% 209 → 132ms(선명 82% 포함), 보통 238 → 201ms
   - terrain.js: 가까운 청크를 블록(4×4 · 2×2)으로 나눠 화면 밖 블록 제외 → `chunk.parts`(메시 여러 개, 정점 공유). 먼 땅은 잔디 무늬를 읽지 않음, 가장 촘촘한 격자는 5km 안만
   - 집 · 나무 재질은 `vertexDepth()`로 gl_FragDepth를 쓰지 않음(그래픽 칩이 가려진 화소를 미리 거르게). 착륙등은 낮에 `visible=false`. 2D 계기판은 초당 30번만 그림
   - 소프트웨어 렌더링 3km 앞 외부 시점: 삼각형 868k → 보통 553k · 60% 472k · 40% 430k, 풍경이 더하는 시간 63 → 60% 25 · 40% 15ms
+- 인천 · 김해로 확대(2026-12, 제주 2차 경량화 후 사용자 PC 착륙 55fps 이상 유지 확인 → 확대): 사진 인천 24장 4.3MB · 김해 16장 4.7MB, 건물 각 약 12만 채, 숲
+  - `build_sat.py` `region(k)` · `tile_list(reg)`: 섬이 아닌 지역은 bbox(core)에 가운데가 드는 조각만 만들고 원본은 둘레까지 받음. `patch` = 구름 자리를 다른 날 사진으로, `bridges` = 바다 위 다리를 지우지 않을 자리(인천대교)
+  - 장면: 인천 · 제주 2024-05-16, 김해 2022-05-24, 인천 구름 자리만 2026-05-31 → 출처 연도 2022, 2024, 2026
+  - 사진 끝이 육지인 지역은 `index.json` regions의 `island:false`, `sea`(바다뿐인 조각). terrain.js `edgeOf()`가 모서리 비율을 구해 기존 땅색과 서서히 섞음
+  - `build_scenery.py`: 공항에서 9km 밖은 멀수록 작은 건물을 뺌(자료 크기), 판상형 아파트 높이 추정, 숲 자료 여러 장(3°) 이어 붙임
+  - 자료가 있는 조각 안의 상자 건물만 `old`로 숨김(`scn.has(x, z)`) → 도시가 경계에 걸쳐도 겹치지 않음
+  - `scenery.js` `load()`: 조각을 하나씩, 가까운 것부터, 7ms마다 쉬며 풂. 땅 높이 격자 `T.gnd`는 조각마다 1개를 칸이 같이 씀(불러올 때 멈칫함 방지)
+  - 비용(소프트웨어 렌더링, 2.5km 앞 2D 조종석 '보통'): 인천 118 → 163ms, 김해 98 → 165ms, 제주 159 → 166ms. **인천 · 김해의 사용자 PC fps는 확인 전**
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22

@@ -78,8 +78,8 @@ export async function createKoreaWorld(scene, quality, onProgress) {
   // ── 도시 건물 · 야간 불빛 ──
   const scn = new Scenery(terrain, quality, await fetch('data/scenery/index.json').then(r => r.ok ? r.json() : null).catch(() => null));   // 실제 건물 · 숲 (있는 지역만)
   group.add(scn.group, scn.lights);
-  const real = CITIES.filter(c => { const p = toLatLon(c.x, c.z); return scn.covers(p.lat, p.lon); });
-  const cities = buildCities(terrain, quality, CITIES.filter(c => !real.includes(c))), old = buildCities(terrain, quality, real);           // old: 실제 건물을 껐을 때만 보임
+  // 실제 건물 자료가 있는 조각에 드는 상자 건물은 old로 나눠, 실제 건물을 껐을 때만 보임 (한 도시가 자료 경계에 걸칠 수 있음)
+  const cities = buildCities(terrain, quality, CITIES, (x, z) => !scn.has(x, z)), old = buildCities(terrain, quality, CITIES, (x, z) => scn.has(x, z));
   group.add(cities.group, cities.lights, old.group, old.lights);
   let night = false;
   const showCities = () => { const off = scn.density === 'off' || !scn.ix; old.group.visible = off; old.lights.visible = off && night; cities.lights.visible = night; };
@@ -195,7 +195,7 @@ function buildOsmFacilitiesAll(ap, quality) {
 }
 
 /* 도시 건물 (도시마다 인스턴스 1개) */
-function buildCities(terrain, quality, list) {
+function buildCities(terrain, quality, list, keep) {
   const g = new THREE.Group();
   const dens = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1.1;
   const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
@@ -206,11 +206,13 @@ function buildCities(terrain, quality, list) {
   const warm = [new THREE.Color(1.0, 0.82, 0.5), new THREE.Color(1.0, 0.95, 0.85), new THREE.Color(1.0, 0.7, 0.35)];
   for (const ct of list) {
     const n = Math.round(Math.min(4000, ct.r * ct.r / 1e6 * 22 * dens));
+    if (!Array.from({ length: 25 }, (_, q) => keep(ct.x + (q % 5 - 2) * ct.r * .53, ct.z + ((q / 5 | 0) - 2) * ct.r * .53)).some(Boolean)) continue;
     const inst = new THREE.InstancedMesh(box, mat, n);
     let k = 0;
     for (let i = 0; i < n * 2 && k < n; i++) {
       const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * ct.r * 1.05;
       const x = ct.x + Math.cos(a) * d, z = ct.z + Math.sin(a) * d;
+      if (!keep(x, z)) continue;
       const h0 = terrain.height(x, z);
       if (h0 <= 1 || h0 > 220) continue;
       if (terrain.airportWeight(x, z)) continue;

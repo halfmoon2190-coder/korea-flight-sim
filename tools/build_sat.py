@@ -20,7 +20,26 @@ MAP_MEAN = 0.866          # 지형 무늬(detailTexture)의 평균값. terrain.j
 REGIONS = {
     'RKPC': dict(name='제주', epsg=32652, date='2024-05-16', bbox=(33.05, 126.05, 33.72, 127.05), airport=(33.5121, 126.4925), near=9000,
                  scenes=[f'52/S/{t}/2024/5/S2A_52S{t}_20240516_0_L2A' for t in ('BB', 'BC', 'CB', 'CC')]),
+    # 육지와 이어진 지역(island 없음): 가운데가 bbox 안에 드는 조각만 만들고, 원본은 둘레까지 넉넉히 받음
+    'RKSI': dict(name='인천', epsg=32652, date='2024-05-16', bbox=(37.15, 126.05, 37.78, 126.98), airport=(37.4602, 126.4407), near=9000,
+                 scenes=[f'52/S/{t}/2024/5/S2A_52S{t}_20240516_0_L2A' for t in ('BG', 'CG')],
+                 # 구름이 있는 곳(월드 x, z km · 반지름 km)은 다른 맑은 날 사진으로 메움
+                 patch=(['52/S/%s/2026/5/S2B_52S%s_20260531_0_L2A' % (t, t) for t in ('BG', 'CG')], [(-55.2, -206.7, 2.2), (-54.9, -180.7, 3.0), (-52.4, -176, 2.4)]),
+                 bridges=[[(-88, -187.5), (-87.16, -186.36), (-85.47, -183.58), (-82.95, -180.04), (-81.2, -178.6), (-79.16, -178.1), (-77.5, -178.4)]]),       # 인천대교: 해안에서 멀어도 지우지 않음 (월드 x, z km)
+    'RKPK': dict(name='김해', epsg=32652, date='2022-05-24', bbox=(34.88, 128.55, 35.50, 129.32), airport=(35.1795, 128.938), near=9000,
+                 scenes=[f'52/S/{t}/2022/5/S2A_52S{t}_20220524_0_L2A' for t in ('DD', 'DE', 'ED', 'EE')]),
 }
+def region(k):
+    r = dict(REGIONS[k]); r.setdefault('island', k == 'RKPC')
+    if not r['island']: a, b, c, d = r['bbox']; r['core'], r['bbox'] = r['bbox'], (a - .16, b - .2, c + .16, d + .2)
+    return r
+def tile_list(reg):
+    """만들 조각 목록 (i, j)"""
+    la0, lo0, la1, lo1 = reg['bbox']; cx, cz = to_world(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]))
+    ijs = [(i, j) for i in range(math.floor(cx.min() / CHUNK), math.floor(cx.max() / CHUNK) + 1) for j in range(math.floor(cz.min() / CHUNK), math.floor(cz.max() / CHUNK) + 1)]
+    if reg['island']: return ijs
+    c = reg['core']; ll = lambda i, j: to_latlon(np.float64((i + .5) * CHUNK), np.float64((j + .5) * CHUNK))
+    return [q for q in ijs if c[0] < ll(*q)[0] < c[2] and c[1] < ll(*q)[1] < c[3]]
 
 # ── 투영 (js/geo/proj.js와 같은 식) ──
 D = math.pi / 180; R = 6371008.8
@@ -124,15 +143,16 @@ def fill_grass(x, mask, green):
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument('region', choices=REGIONS); p.add_argument('--cache', required=True); p.add_argument('--quality', type=int, default=82)
-    a = p.parse_args(); reg = REGIONS[a.region]; os.makedirs(a.cache, exist_ok=True)
+    a = p.parse_args(); reg = region(a.region); os.makedirs(a.cache, exist_ok=True)
     with ThreadPoolExecutor(8) as ex: list(ex.map(lambda q: fetch(reg, *q, a.cache), [(s, b) for s in reg['scenes'] for b in ('B02', 'B03', 'B04', 'SCL')]))
     bands = [mosaic(reg, b, a.cache) for b in ('B04', 'B03', 'B02')]; _, r, x0, y1 = bands[0]
-    scl, rs, sx0, sy1 = mosaic(reg, 'SCL', a.cache)
+    scl, rs, sx0, sy1 = mosaic(reg, 'SCL', a.cache); spots = []
+    if 'patch' in reg: alt = [mosaic(dict(reg, scenes=reg['patch'][0]), b, a.cache) for b in ('B04', 'B03', 'B02')]; spots = reg['patch'][1]
     # 바다 = 구역 가장자리와 이어진 물, 해안까지 거리(m)
     lab, _ = ndi.label((scl == 6) | (scl == 0) | np.isin(scl, (3, 8, 9, 10)) & (ndi.uniform_filter((scl == 6).astype('float32'), 25) > .5))
     sizes = np.bincount(lab.ravel()); sizes[0] = 0; sea = sizes[lab] > 20e6 / rs ** 2
     land = ndi.binary_opening(~sea, iterations=1); dist = ndi.distance_transform_edt(~land) * rs
-    la0, lo0, la1, lo1 = reg['bbox']; cx, cz = to_world(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1])); ax, az = to_world(*map(np.float64, reg['airport']))
+    ax, az = to_world(*map(np.float64, reg['airport']))
     osm = json.load(open(f'{ROOT}/data/osm/{a.region}.json'))
     shallow = lambda c, red: np.clip(c - red * .9 + .02, .004, 1)
     q = (dist > 1500) & (dist < 4000); q[:, ::3] = False; yy, xx = np.nonzero(q); k = slice(None, None, 97); c = np.stack([b[np.minimum(yy[k] * 2, b.shape[0] - 1), np.minimum(xx[k] * 2, b.shape[1] - 1)] for b, *_ in bands], -1) / 1e4
@@ -145,26 +165,34 @@ def main():
         ld = smp(land.astype('float32'), rs, sx0, sy1, 1)
         if ld.max() < .9: return None                                       # 바다뿐인 조각은 기존 바다를 그대로 씀
         rgb = np.stack([smp(b.astype('float32'), r, x0, y1, 1) for b, *_ in bands], -1) / 1e4
+        for sx, sz, sr in spots:
+            m = np.clip((sr * 1000 - np.hypot(X - sx * 1000, Z - sz * 1000)) / 700, 0, 1)[..., None]
+            if m.max() > 0: rgb = rgb * (1 - m) + np.stack([smp(b.astype('float32'), r2, x2, y2, 1) for b, r2, x2, y2 in alt], -1) / 1e4 * m
         ds = smp(dist.astype('float32'), rs, sx0, sy1, 1, 9e4)
         red = ndi.gaussian_filter(rgb[..., 0], 1.2)[..., None]              # 얕은 바다: 햇빛 반사(붉은 띠 밝기)를 뺌
         sc = sea_color(lat, lon); w = np.clip(ds / 1400, 0, 1)[..., None]; w = w * w * (3 - 2 * w)
         water = sc * (np.clip(shallow(ndi.gaussian_filter(rgb, (1, 1, 0)), red) / ref, .75, 1.4) * (1 - w) + w)      # 먼 바다 대비 밝기 · 색 차이만 반영
         mask = pave_mask(osm, ox, oz, M)
         if mask.any(): lum = rgb.sum(-1); rgb = fill_grass(rgb, mask, (rgb[..., 1] > rgb[..., 0] * 1.03) & (lum < .36) & (ds == 0))
-        s = np.clip(ds / 25, 0, 1) * (1 - np.clip((rgb[..., 0] - .075) / .03, 0, 1) * (ds < 2500)); s = s[..., None]; out = grade(sharpen(rgb)) * (1 - s) + water * s
+        keep = ds < 2500
+        for br in reg.get('bridges', []):
+            for (p, q), (u, v) in zip(br, br[1:]):
+                p, q, u, v = (k * 1000 for k in (p, q, u, v)); t = np.clip(((X - p) * (u - p) + (Z - q) * (v - q)) / ((u - p) ** 2 + (v - q) ** 2), 0, 1); keep = keep | (np.hypot(X - p - t * (u - p), Z - q - t * (v - q)) < 450)
+        s = np.clip(ds / 25, 0, 1) * (1 - np.clip((rgb[..., 0] - .075) / .03, 0, 1) * keep); s = s[..., None]; out = grade(sharpen(rgb)) * (1 - s) + water * s
         out[rgb.sum(-1) <= 0] = sc[rgb.sum(-1) <= 0]
         near = math.hypot(max(0, abs(ax - ox - CHUNK / 2) - CHUNK / 2), max(0, abs(az - oz - CHUNK / 2) - CHUNK / 2)) < reg['near']
         if not near: M //= 2; out = out.reshape(M, 2, M, 2, 3).mean((1, 3))
         out = np.clip(out, 0, 1); out = np.where(out <= .0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - .055)
         f = f'{a.region}_{i}_{j}.jpg'; Image.fromarray((out * 255 + .5).astype('uint8')).save(f'{ROOT}/data/sat/{f}', quality=a.quality, optimize=True, progressive=False)
         return f'{i},{j}', f, M, os.path.getsize(f'{ROOT}/data/sat/{f}')
-    ijs = [(i, j) for i in range(math.floor(cx.min() / CHUNK), math.floor(cx.max() / CHUNK) + 1) for j in range(math.floor(cz.min() / CHUNK), math.floor(cz.max() / CHUNK) + 1)]
+    ijs = tile_list(reg); sea_only = []
     raw_height(np.array([33.5]), np.array([126.5]))                         # 높이맵 미리 읽기
     with ThreadPoolExecutor(3) as ex:
-        for q in ex.map(one, ijs):
-            if q: tiles[q[0]] = q[1]; total += q[3]; print(q)
+        for ij, q in zip(ijs, ex.map(one, ijs)):
+            if not q: sea_only.append('%d,%d' % ij)
+            else: tiles[q[0]] = q[1]; total += q[3]; print(q)
     idx = f'{ROOT}/data/sat/index.json'; J = json.load(open(idx)) if os.path.exists(idx) else dict(chunk=CHUNK, source='Contains modified Copernicus Sentinel data', regions={}, tiles={})
-    J['tiles'] = {k: v for k, v in J['tiles'].items() if not v.startswith(a.region + '_')} | tiles; J['regions'][a.region] = dict(date=reg['date'], name=reg['name'])
+    J['tiles'] = {k: v for k, v in J['tiles'].items() if not v.startswith(a.region + '_')} | tiles; J['regions'][a.region] = dict(date=reg['date'], name=reg['name'], island=reg['island'], sea=sea_only)
     json.dump(J, open(idx, 'w'), ensure_ascii=False, indent=1); print(len(tiles), '조각', round(total / 1e6, 1), 'MB')
 
 if __name__ == '__main__': main()

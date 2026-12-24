@@ -116,7 +116,8 @@ export class Scenery {
     this.lightMat = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true, fog: true });
     this.setDensity('auto');
   }
-  covers(lat, lon) { return Object.values(this.ix?.regions || {}).some(({ bbox: b }) => lat > b[0] && lat < b[2] && lon > b[1] && lon < b[3]); }
+  /** 이 자리에 실제 건물 자료가 있는지 */
+  has(x, z) { return !!this.ix?.tiles[Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK)]; }
   setDensity(d) {
     this.density = d in KD ? d : 'auto'; const k = KD[this.density] * this.q * (this.density === 'auto' ? this.auto : 1);
     this.kb = this.U.uKB.value = KB * k; this.kt = this.U.uKT.value = KT * k; this.group.visible = k > 0; this.at.x = 1e9;
@@ -143,22 +144,28 @@ export class Scenery {
     const f = this.ix.tiles[key], T = { b: null, w: null }; this.tiles.set(key, T);
     T.done = (async () => {
       const [i, j] = key.split(',').map(Number), url = 'data/scenery/' + f, get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r; };
-      const [buf, blob] = await Promise.all([get(url + '.bin').then(r => r.arrayBuffer()), get(url + '.png').then(r => r.blob())]);
-      const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' }), n = bmp.width, cv = document.createElement('canvas'); cv.width = cv.height = n;
-      const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close(); const px = g.getImageData(0, 0, n, n).data, w = new Uint8Array(n * n); for (let k = 0; k < w.length; k++) w[k] = px[k * 4] > 127 ? 1 : 0;
-      const by = new Map(); for (const b of decodeBuildings(buf)) { const c = Math.floor(b.x / HOUSE.cell) + ',' + Math.floor(b.z / HOUSE.cell); if (!by.has(c)) by.set(c, []); by.get(c).push(b); }
-      if (this.tiles.get(key) !== T) return;
-      T.lamp = this.lamps(i, j, by); this.lights.add(T.lamp); T.w = w; T.n = n; T.b = by; this.at.x = 1e9;
+      const [buf, blob] = await Promise.all([get(url + '.bin').then(r => r.arrayBuffer()), get(url + '.png').then(r => r.blob())]), rest = () => { const t = performance.now(); return t - this.brk < 7 ? null : new Promise(r => setTimeout(() => { this.brk = performance.now(); r(); })); };
+      // 풀기는 한 조각씩, 단계마다 쉬어 가며 (큰 도시 조각을 한꺼번에 풀면 화면이 멈칫함)
+      const turn = this.turn || Promise.resolve(); let free; this.turn = new Promise(r => { free = r; }); await turn; this.brk = performance.now();
+      try {
+        const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' }), n = bmp.width, cv = document.createElement('canvas'); cv.width = cv.height = n;
+        const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close(); const w = new Uint8Array(n * n);
+        for (let y = 0; y < n; y += 200) { const h = Math.min(200, n - y), px = g.getImageData(0, y, n, h).data; for (let k = 0, o = y * n; k < n * h; k++) w[o + k] = px[k * 4] > 127 ? 1 : 0; await rest(); }
+        const by = new Map(); for (let o = 0; o < buf.byteLength; o += 9 * 4000) { for (const b of decodeBuildings(buf.slice(o, o + 9 * 4000))) { const c = Math.floor(b.x / HOUSE.cell) + ',' + Math.floor(b.z / HOUSE.cell); if (!by.has(c)) by.set(c, []); by.get(c).push(b); } await rest(); }
+        const gnd = T.gnd = this.ground(i * CHUNK, j * CHUNK, CHUNK), lamp = await this.lamps(i, j, by, rest, gnd);      // 땅 높이 격자는 집 · 나무 칸도 같이 씀 if (this.tiles.get(key) !== T) return lamp.geometry.dispose();
+        T.lamp = lamp; this.lights.add(lamp); T.w = w; T.n = n; T.b = by; this.at.x = 1e9;
+      } finally { free(); }
     })().catch(() => { T.failed = true; });                    // 못 받으면 나무 · 집 없이 계속
     return T.done;
   }
   /** 밤에 멀리서 보이는 집 불빛 */
-  lamps(i, j, by) {
-    const p = [], c = [], r = mulberry(i * 131 + j), W = [[1, .82, .5], [1, .95, .85], [1, .7, .35]];
-    for (const L of by.values()) for (const b of L) { if (b.c === GLASS || r() > 0.3 + b.h / 25) continue; const x = i * CHUNK + b.x, z = j * CHUNK + b.z, t = W[(r() * 3) | 0]; for (let k = 0; k < 1 + b.h / 15; k++) { p.push(x + (r() - .5) * b.l, Math.max(0, this.t.height(x, z)) + 2 + r() * b.h, z + (r() - .5) * b.l); c.push(t[0] * .75, t[1] * .75, t[2] * .75); } }
+  async lamps(i, j, by, rest, gnd) {
+    let q = 0; const p = [], c = [], r = mulberry(i * 131 + j), W = [[1, .82, .5], [1, .95, .85], [1, .7, .35]];
+    for (const L of by.values()) for (const b of L) { if (++q % 200 === 0) await rest(); if (b.c === GLASS || r() > 0.3 + b.h / 25) continue; const x = i * CHUNK + b.x, z = j * CHUNK + b.z, t = W[(r() * 3) | 0]; for (let k = 0; k < 1 + b.h / 15; k++) { p.push(x + (r() - .5) * b.l, gnd(x, z) + 2 + r() * b.h, z + (r() - .5) * b.l); c.push(t[0] * .75, t[1] * .75, t[2] * .75); } }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); return new THREE.Points(g, this.lightMat);
   }
-  near(pos, r) { return Object.keys(this.ix?.tiles || {}).filter(k => { const [i, j] = k.split(',').map(Number); return Math.hypot(Math.max(0, Math.abs((i + .5) * CHUNK - pos.x) - CHUNK / 2), Math.max(0, Math.abs((j + .5) * CHUNK - pos.z) - CHUNK / 2)) < r; }); }
+  near(pos, r) { return Object.keys(this.ix?.tiles || {}).filter(k => { const [i, j] = k.split(',').map(Number); return Math.hypot(Math.max(0, Math.abs((i + .5) * CHUNK - pos.x) - CHUNK / 2), Math.max(0, Math.abs((j + .5) * CHUNK - pos.z) - CHUNK / 2)) < r; }).sort((a, b) => this.dist(a, pos) - this.dist(b, pos)); }
+  dist(k, pos) { const [i, j] = k.split(',').map(Number); return Math.hypot((i + .5) * CHUNK - pos.x, (j + .5) * CHUNK - pos.z); }
   preload(pos) { return this.density === 'off' ? null : Promise.all(this.near(pos, 30000).map(k => this.load(k))); }
 
   drop(key) { const c = this.cells.get(key); this.cells.delete(key); for (const m of c.mesh) { this.group.remove(m); m.dispose(); } }
@@ -168,13 +175,13 @@ export class Scenery {
     list.forEach((q, k) => { a.set(q.m, k * 16); c.array.set(q.c, k * 3); size[k] = q.s; });
     im.position.set(x, 0, z); im.matrixAutoUpdate = false; im.updateMatrix(); im.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, (y0 + y1) / 2, 0), Math.hypot(half * 1.5, (y1 - y0) / 2 + 40)); im.userData.size = size; this.group.add(im); return im;
   }
-  /** 칸 안의 땅 높이: 50m 격자에서 필요한 점만 계산하고 사이는 보간 (공항 근처는 한 점 계산이 느림) */
+  /** 조각 안의 땅 높이: 50m 격자에서 필요한 점만 계산하고 사이는 보간 (공항 근처는 한 점 계산이 느림) */
   ground(ox, oz, size) {
     const G = 50, n = size / G + 2, H = new Float32Array(n * n).fill(NaN), at = (i, j) => { const k = j * n + i; return H[k] === H[k] ? H[k] : (H[k] = Math.max(0, this.t.height(ox + i * G, oz + j * G))); };
     return (x, z) => { const u = (x - ox) / G, v = (z - oz) / G, i = Math.min(n - 2, Math.max(0, u | 0)), j = Math.min(n - 2, Math.max(0, v | 0)), a = u - i, b = v - j; return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
   }
   houses(T, i, j, ci, cj) {
-    const L = T.b.get(ci + ',' + cj) || [], hip = [], flat = [], cx = i * CHUNK + (ci + .5) * HOUSE.cell, cz = j * CHUNK + (cj + .5) * HOUSE.cell, col = new THREE.Color(), gnd = this.ground(cx - HOUSE.cell / 2, cz - HOUSE.cell / 2, HOUSE.cell); let y0 = 1e9, y1 = -1e9;
+    const L = T.b.get(ci + ',' + cj) || [], hip = [], flat = [], cx = i * CHUNK + (ci + .5) * HOUSE.cell, cz = j * CHUNK + (cj + .5) * HOUSE.cell, col = new THREE.Color(), gnd = T.gnd; let y0 = 1e9, y1 = -1e9;
     for (const b of L) {
       const x = i * CHUNK + b.x, z = j * CHUNK + b.z, y = gnd(x, z), hipped = b.h < 8 && b.w < 14 && b.c >= 2 && b.c !== 4, H = (hipped ? b.h + 1 + b.w * .12 : b.h) + SINK, s = Math.sin(b.a), c = Math.cos(b.a), v = 0.86 + ((b.x * 7 + b.z * 13) % 1 + 1) % 1 * 0.22;
       col.setHex(ROOFS[b.c]).multiplyScalar(v); const g = b.c === GLASS;
@@ -183,7 +190,7 @@ export class Scenery {
     return [hip, flat].map((l, k) => l.length && this.mesh(k ? this.geo.flat : this.geo.hip, this.mat.house, l.sort((a, b) => b.s - a.s), cx, cz, y0, y1, HOUSE.cell / 2)).filter(Boolean);
   }
   trees(T, i, j, ci, cj) {
-    const N = TREE.cell / 10, W = T.w, n = T.n, r = mulberry((i * 977 + j) * 4096 + ci * 64 + cj), out = [], ox = i * CHUNK + ci * TREE.cell, oz = j * CHUNK + cj * TREE.cell, cx = ox + TREE.cell / 2, cz = oz + TREE.cell / 2, gnd = this.ground(ox, oz, TREE.cell); let y0 = 1e9, y1 = -1e9;
+    const N = TREE.cell / 10, W = T.w, n = T.n, r = mulberry((i * 977 + j) * 4096 + ci * 64 + cj), out = [], ox = i * CHUNK + ci * TREE.cell, oz = j * CHUNK + cj * TREE.cell, cx = ox + TREE.cell / 2, cz = oz + TREE.cell / 2, gnd = T.gnd; let y0 = 1e9, y1 = -1e9;
     const at = (x, y) => x >= 0 && y >= 0 && x < n && y < n ? W[y * n + x] : 0;
     for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
       const px = ci * N + u, py = cj * N + v, a = r(), b = r(), c = r(), e = r(), f = r(); if (!at(px, py)) continue;
@@ -202,7 +209,7 @@ export class Scenery {
     if (cam.distanceTo(this.at) < 60 && !this.more) return 0;
     this.at.copy(cam); this.more = false;
     for (const k of this.near(cam, 70000)) if (!this.tiles.has(k)) this.load(k);
-    for (const [k, T] of this.tiles) if (T.b && !this.near(cam, 90000).includes(k)) { this.lights.remove(T.lamp); T.lamp.geometry.dispose(); this.tiles.delete(k); }
+    for (const [k, T] of this.tiles) if (T.b && this.dist(k, cam) > 100000) { this.lights.remove(T.lamp); T.lamp.geometry.dispose(); this.tiles.delete(k); }
     const jobs = [], want = new Set();
     for (const [kind, D, far] of [['h', HOUSE, HOUSE.max], ['t', TREE, Math.min(TREE.max, this.kt * 18)]]) {
       const c0 = Math.floor((cam.x - far) / D.cell), c1 = Math.floor((cam.x + far) / D.cell), r0 = Math.floor((cam.z - far) / D.cell), r1 = Math.floor((cam.z + far) / D.cell), per = CHUNK / D.cell;

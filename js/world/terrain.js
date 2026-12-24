@@ -175,21 +175,24 @@ const CHUNK = 16000;   // 청크 크기 m
 // 위성사진 조각(data/sat, tools/build_sat.py): 청크 하나에 사진 한 장. 사진이 도착하면 그 청크의 재질만 바꿔 끼움
 const ANISO = { low: [2, 1], medium: [4, 1], high: [8, 4] };   // 비스듬히 볼 때 선명도 [사진, 무늬] — 땅을 그리는 시간에 크게 영향
 const SAT_MEAN = 0.866;   // detailTexture 평균값 — 사진 밝기가 달라지지 않게 나눠 줌
-function satMaterial(tex, map, quality) {
-  const m = new THREE.MeshLambertMaterial({ map }), low = quality === 'low', grass = grassUniform();
+/** edge: 청크 네 모서리의 사진 비율 [북서, 북동, 남서, 남동]. 사진이 끝나는 쪽은 기존 땅색으로 서서히 섞음 (null = 섞지 않음) */
+function satMaterial(tex, map, quality, edge) {
+  const m = new THREE.MeshLambertMaterial({ map, vertexColors: !!edge }), low = quality === 'low', grass = grassUniform();
   m.onBeforeCompile = (s) => {
-    s.uniforms.uSat = { value: tex }; s.uniforms.uGrass = grass;
+    s.uniforms.uSat = { value: tex }; s.uniforms.uGrass = grass; if (edge) s.uniforms.uEdge = { value: new THREE.Vector4(...edge) };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvSat = position.xz / ${CHUNK.toFixed(1)};`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat; uniform sampler2D uSat; uniform sampler2D uGrass;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat; uniform sampler2D uSat; uniform sampler2D uGrass; uniform vec4 uEdge;').replace('#include <color_fragment>', '')
       .replace('#include <map_fragment>', `float dM = texture2D(map, vMapUv).r - ${SAT_MEAN};
         float gN = 0.0;
         ${low ? '' : `vec2 gU = vMapUv * 26.0, gX = dFdx(gU), gY = dFdy(gU); float gD = max(dot(gX, gX), dot(gY, gY));
         if (gD < 0.5) gN = textureLod(uGrass, gU, 0.5 * log2(gD) + ${Math.log2(grass.value.image.width).toFixed(1)}).r - 0.5;     // 멀면 무늬가 평균이 되므로 읽지 않음 (textureGrad는 내장 그래픽에서 느림)`}
         // 사진(10m 화소)을 무늬만큼 살짝 흔들어 읽음: 가까이서 번져 보이는 경계가 풀 · 흙 경계처럼 또렷해짐 (멀면 무늬가 평균이 되어 영향 없음)
         diffuseColor.rgb *= texture2D(uSat, vSat + vec2(gN * 14.0 + dM * 50.0, dM * 70.0 - gN * 12.0) / ${CHUNK.toFixed(1)}).rgb;
-        diffuseColor.rgb *= (1.0 + dM * 0.9) * (1.0 + gN * vec3(0.7, 0.58, 0.62));`);
+        diffuseColor.rgb *= (1.0 + dM * 0.9) * (1.0 + gN * vec3(0.7, 0.58, 0.62));
+        ${edge ? `float eW = smoothstep(0.02, 0.5, mix(mix(uEdge.x, uEdge.y, vSat.x), mix(uEdge.z, uEdge.w, vSat.x), vSat.y) + dM * 0.5);
+        diffuseColor.rgb = mix(vColor * (dM + ${SAT_MEAN}) * (1.0 + gN * vec3(0.75, 0.6, 0.68)), diffuseColor.rgb, eW);` : ''}`);
   };
-  m.customProgramCacheKey = () => 'sat' + low;
+  m.customProgramCacheKey = () => 'sat' + low + !!edge;
   return m;
 }
 
@@ -235,9 +238,15 @@ export class TerrainRenderer {
       const o = { colorSpaceConversion: 'none' }, bmp = await createImageBitmap(await r.blob(), this.quality === 'low' ? { ...o, resizeWidth: 800, resizeHeight: 800, resizeQuality: 'medium' } : o);
       if (this.photos.get(key) !== p) return bmp.close();                  // 그사이 멀어짐
       const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO[this.quality]?.[0] ?? 4; t.needsUpdate = true;
-      p.tex = t; p.mat = satMaterial(t, this.detail, this.quality); p.matFar = farVersion(p.mat); this.ready.push(key);
+      p.tex = t; p.mat = satMaterial(t, this.detail, this.quality, this.edgeOf(key)); p.matFar = farVersion(p.mat); this.ready.push(key);
     })().catch(() => { p.failed = true; });                                // 실패하면 기존 색으로 계속
     return p.done;
+  }
+  /** 모서리마다: 둘레 네 청크에 모두 사진이 있거나 바다뿐이면 1, 아니면 0. 섬 지역은 섞지 않음 */
+  edgeOf(key) {
+    const R = this.sat.regions[this.sat.tiles[key].split('_')[0]], [i, j] = key.split(',').map(Number); if (!R || R.island !== false) return null;
+    const has = (a, b) => { const k = a + ',' + b; return !!this.sat.tiles[k] || !!R.sea?.includes(k); }, c = (a, b) => +(has(a, b) && has(a - 1, b) && has(a, b - 1) && has(a - 1, b - 1));
+    const e = [c(i, j), c(i + 1, j), c(i, j + 1), c(i + 1, j + 1)]; return e.every(Boolean) ? null : e;
   }
   dropPhoto(key) { const p = this.photos.get(key); if (!p) return; this.photos.delete(key); p.mat?.dispose(); p.matFar?.dispose(); if (p.tex) { p.tex.dispose(); p.tex.image?.close?.(); } }
   matFor(key, far) { const p = this.satOn && this.photos.get(key), o = p && p.shown && p.mat ? p : this; return far ? o.matFar : o.mat; }
