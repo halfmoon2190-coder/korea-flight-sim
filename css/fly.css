@@ -8,7 +8,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--text);
   font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
 #view3d, #view3d canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-#hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+#hud, #hudFrame { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
 
 #topbar { position: fixed; top: 10px; right: 10px; z-index: 5; display: flex; gap: 6px; align-items: center; }
 #topbar button, #assist button { padding: 6px 10px; font-size: 13px; background: rgba(10, 14, 20, 0.7); }
@@ -238,4 +238,5 @@ table.bt tr.sum td { font-weight: 700; color: var(--accent); }
 .dest-row { display: flex; gap: 8px; } .dest-row select { flex: 1; min-width: 0; }
 @media (max-width: 1400px) { #assist button { padding: 5px 7px; font-size: 12px; } }
 /* 풍경 자동 조절 비율까지 읽히도록 */
-#fps{color:#fff;opacity:1;text-shadow:0 1px 3px #000,0 0 2px #000;white-space:nowrap}
+#fps{color:#fff;opacity:1;text-shadow:0 1px 3px #000,0 0 2px #000;white-space:pre;font-size:11px;line-height:1.25}
+#gfxOut { margin: 6px 0; padding: 8px 10px; background: rgba(0,0,0,.35); border-radius: 6px; white-space: pre-wrap; user-select: text; }

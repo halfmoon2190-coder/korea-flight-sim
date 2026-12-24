@@ -1,5 +1,6 @@
 // 한반도 지형: 높이맵 로딩 · 샘플링 · 공항 평탄화 · LOD 청크 메쉬 · 색상
 import { groundDetail, grassUniform, blot } from './textures.js';
+import { farVersion } from './depth.js';
 import * as THREE from '../../vendor/three.module.min.js';
 import { toWorld, toLatLon } from '../geo/proj.js';
 
@@ -182,8 +183,8 @@ function satMaterial(tex, map, quality) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat; uniform sampler2D uSat; uniform sampler2D uGrass;')
       .replace('#include <map_fragment>', `float dM = texture2D(map, vMapUv).r - ${SAT_MEAN};
         float gN = 0.0;
-        ${low ? '' : `vec2 gU = vMapUv * 26.0, gX = dFdx(gU), gY = dFdy(gU);
-        if (max(dot(gX, gX), dot(gY, gY)) < 0.5) gN = textureGrad(uGrass, gU, gX, gY).r - 0.5;     // 멀면 무늬가 평균이 되므로 읽지 않음`}
+        ${low ? '' : `vec2 gU = vMapUv * 26.0, gX = dFdx(gU), gY = dFdy(gU); float gD = max(dot(gX, gX), dot(gY, gY));
+        if (gD < 0.5) gN = textureLod(uGrass, gU, 0.5 * log2(gD) + ${Math.log2(grass.value.image.width).toFixed(1)}).r - 0.5;     // 멀면 무늬가 평균이 되므로 읽지 않음 (textureGrad는 내장 그래픽에서 느림)`}
         // 사진(10m 화소)을 무늬만큼 살짝 흔들어 읽음: 가까이서 번져 보이는 경계가 풀 · 흙 경계처럼 또렷해짐 (멀면 무늬가 평균이 되어 영향 없음)
         diffuseColor.rgb *= texture2D(uSat, vSat + vec2(gN * 14.0 + dM * 50.0, dM * 70.0 - gN * 12.0) / ${CHUNK.toFixed(1)}).rgb;
         diffuseColor.rgb *= (1.0 + dM * 0.9) * (1.0 + gN * vec3(0.7, 0.58, 0.62));`);
@@ -206,6 +207,7 @@ export class TerrainRenderer {
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
     this.detail = tex; tex.anisotropy = ANISO[quality]?.[1] ?? 2;
     if (quality !== 'low') groundDetail(this.mat);
+    this.matFar = farVersion(this.mat); this.farAt = null;
     this.radius = quality === 'low' ? 55000 : quality === 'medium' ? 75000 : 95000;
   }
 
@@ -233,15 +235,24 @@ export class TerrainRenderer {
       const o = { colorSpaceConversion: 'none' }, bmp = await createImageBitmap(await r.blob(), this.quality === 'low' ? { ...o, resizeWidth: 800, resizeHeight: 800, resizeQuality: 'medium' } : o);
       if (this.photos.get(key) !== p) return bmp.close();                  // 그사이 멀어짐
       const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO[this.quality]?.[0] ?? 4; t.needsUpdate = true;
-      p.tex = t; p.mat = satMaterial(t, this.detail, this.quality); this.ready.push(key);
+      p.tex = t; p.mat = satMaterial(t, this.detail, this.quality); p.matFar = farVersion(p.mat); this.ready.push(key);
     })().catch(() => { p.failed = true; });                                // 실패하면 기존 색으로 계속
     return p.done;
   }
-  dropPhoto(key) { const p = this.photos.get(key); if (!p) return; this.photos.delete(key); p.mat?.dispose(); if (p.tex) { p.tex.dispose(); p.tex.image?.close?.(); } }
-  matFor(key) { return (this.satOn && this.photos.get(key)?.shown && this.photos.get(key).mat) || this.mat; }
+  dropPhoto(key) { const p = this.photos.get(key); if (!p) return; this.photos.delete(key); p.mat?.dispose(); p.matFar?.dispose(); if (p.tex) { p.tex.dispose(); p.tex.image?.close?.(); } }
+  matFor(key, far) { const p = this.satOn && this.photos.get(key), o = p && p.shown && p.mat ? p : this; return far ? o.matFar : o.mat; }
   /** 도착한 사진을 화면에 적용 (한 번에 max장: 그래픽 카드로 보내는 시간을 나눔) */
   showPhotos(max = 1) { for (; max > 0 && this.ready.length; max--) { const k = this.ready.shift(), p = this.photos.get(k); if (!p?.mat) continue; p.shown = true; this.paint(k); } }
-  paint(k) { const c = this.chunks.get(k), m = this.matFor(k); if (c) for (const p of c.parts) p.material = m; }
+  paint(k) { const c = this.chunks.get(k); if (c) for (const p of c.parts) p.material = this.matFor(k, p.userData.far); }
+  /** 2.5km보다 먼 블록은 깊이를 정점에서 계산하는 재질로 (공항 포장과 겹치는 가까운 땅은 정확한 화소 깊이 유지) */
+  markFar(camPos) {
+    if (this.farAt && !this.dirty && this.farAt.distanceToSquared(camPos) < 150 ** 2) return;
+    this.farAt = (this.farAt || new THREE.Vector3()).copy(camPos); this.dirty = false;
+    for (const [k, c] of this.chunks) for (const p of c.parts) {
+      const s = p.geometry.boundingSphere, d = Math.hypot(s.center.x + p.position.x - camPos.x, s.center.y - camPos.y, s.center.z + p.position.z - camPos.z) - s.radius, far = d > 2500;
+      if (far !== p.userData.far) { p.userData.far = far; p.material = this.matFor(k, far); }
+    }
+  }
   removeParts(c) { for (const p of c.parts) { this.group.remove(p); p.geometry.dispose(); } }
   setSat(on) { this.satOn = on; for (const k of this.chunks.keys()) { if (on) this.loadPhoto(k); this.paint(k); } }
   /** 출발 전에 주변 사진을 미리 받음 */
@@ -280,7 +291,7 @@ export class TerrainRenderer {
       this.buildChunk(jb);
       built++;
     }
-    this.pending = jobs.length - built;
+    this.pending = jobs.length - built; if (built) this.dirty = true; this.markFar(camPos);
     return this.pending;
   }
 

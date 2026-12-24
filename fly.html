@@ -126,7 +126,9 @@
       <label title="PFD 위 초록색 비행지시 막대"><input type="checkbox" id="optFd" checked> 비행지시기(FD)</label>
       <label title="계기판이 작을수록 조종석에서 아래쪽 시야가 넓어집니다 (비행 중 Q 키로도 변경)">계기판 <select id="optPanel"><option value="large">크게</option><option value="medium">보통</option><option value="small">작게</option></select></label>
       <label title="입체 조종석 (2D 계기판보다 그래픽 부하가 큽니다. 비행 중 Q 키로 계기 확대)"><input type="checkbox" id="opt3d"> 3D 조종석</label>
+      <span title="비행 중 메뉴를 열고 누르면, 지금 화면에서 무엇이 그래픽을 많이 쓰는지 잽니다"><button id="gfxBtn" type="button">⏱ 그래픽 측정</button></span>
     </div>
+    <pre id="gfxOut" class="small" hidden></pre>
     <details id="envBox" class="env-box">
       <summary>🌦 환경 · 훈련 설정 <span id="envSum" class="muted small"></span></summary>
       <div class="env-grid">

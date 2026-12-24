@@ -2,10 +2,13 @@
 // - 청크(16km) 자료를 받아 두고, 가까운 칸(건물 2km · 나무 1km)만 InstancedMesh로 만듦
 // - 작은 것일수록 가까이 와야 보임: 보이는 거리 = K × 크기. 칸 안에서 큰 순서로 정렬해 count만 줄이고, 셰이더가 거리 끝에서 높이를 0으로 줄여 툭 튀어나오지 않게 함
 import * as THREE from '../../vendor/three.module.min.js';
+import { vertexDepth } from './depth.js';
 import { mulberry } from './world.js';
 
 const CHUNK = 16000, REC = 9, SINK = 3;
 const HOUSE = { cell: 2000, max: 13000 }, TREE = { cell: 1000, max: 4200 };
+/** 자동 단계: [보이는 거리 배율, 화면 해상도 배율]. 뒤로 갈수록 가벼움 */
+const LEVELS = [[1, 1], [.85, 1], [.7, 1], [.57, 1], [.47, 1], [.47, .9], [.38, .9], [.38, .82], [.3, .82], [.3, .74], [.2, .7]];
 const KQ = { low: 0.55, medium: 1, high: 1.45 }, KD = { off: 0, auto: 1, normal: 1, busy: 1.5 };
 const KB = 360, KT = 155, NEAR_TREE = 900;                     // 보이는 거리(m) / 크기(m)
 // 지붕색: build_scenery.py의 번호 순서
@@ -49,11 +52,6 @@ function treeGeo(far) {
 }
 
 /* ───────── 재질 ───────── */
-/** 로그 깊이를 화소가 아니라 정점에서 계산: gl_FragDepth를 쓰지 않아야 가려진 화소를 그래픽 칩이 미리 거름 (작은 물체라 보간 오차는 무시할 만함) */
-function vertexDepth(s) {
-  s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_pars_vertex>', 'uniform float logDepthBufFC;').replace('#include <logdepthbuf_vertex>', 'gl_Position.z = (log2(max(1e-6, gl_Position.w + 1.0)) * logDepthBufFC - 1.0) * gl_Position.w;');
-  s.fragmentShader = s.fragmentShader.replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '');
-}
 /** 창문 무늬 한 칸(폭 4m × 층 3.1m): 밝기 = 벽, 투명도 채널 대신 파랑이 낮은 곳 = 창 */
 function wallTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
@@ -111,7 +109,7 @@ function treeMaterial(U) {
 export class Scenery {
   /** index: data/scenery/index.json, terrain: 높이 계산 */
   constructor(terrain, quality, index) {
-    this.t = terrain; this.ix = index; this.q = KQ[quality] || 1; this.density = 'auto'; this.auto = .6; this.gov = { low: 0, good: 0, cap: 1, wait: 4, age: 0, up: false }; this.tiles = new Map(); this.cells = new Map(); this.group = new THREE.Group(); this.lights = new THREE.Group();
+    this.t = terrain; this.ix = index; this.q = KQ[quality] || 1; this.density = 'auto'; this.level = 3; [this.auto, this.res] = LEVELS[3]; this.gov = { low: 0, good: 0, cap: 0, wait: 4, age: 0, up: false }; this.tiles = new Map(); this.cells = new Map(); this.group = new THREE.Group(); this.lights = new THREE.Group();
     this.at = new THREE.Vector3(1e9, 0, 0); this.night = false;
     this.U = { uKB: { value: 0 }, uKT: { value: 0 }, uNight: { value: 0 }, uWall: { value: wallTexture() } };
     this.geo = { flat: flatGeo(), hip: hipGeo(), tree: treeGeo(false), treeFar: treeGeo(true) }; this.mat = { house: houseMaterial(this.U), tree: treeMaterial(this.U) };
@@ -124,14 +122,18 @@ export class Scenery {
     this.kb = this.U.uKB.value = KB * k; this.kt = this.U.uKT.value = KT * k; this.group.visible = k > 0; this.at.x = 1e9;
     this.lights.visible = this.night && k > 0; if (!k) for (const key of [...this.cells.keys()]) this.drop(key);
   }
-  /** 자동: 1초마다 fps를 받아 보이는 거리를 0.3~1배로 조절. 느리면 빨리 줄이고, 여유가 이어지면 천천히 늘림. 바뀌었으면 true */
-  govern(fps) {
+  /** 자동 단계 적용 */
+  setLevel(i) { this.level = Math.max(0, Math.min(LEVELS.length - 1, i | 0)); [this.auto, this.res] = LEVELS[this.level]; this.setDensity(this.density); }
+  /** 지금 쓸 해상도 배율 (실제 자료가 보이는 곳에서 '자동'일 때만 낮춤) */
+  get resScale() { return this.density === 'auto' && this.cells.size ? this.res : 1; }
+  /** 자동: 1초마다 fps를 받아 단계를 조절. lo 미만이면 빨리 내리고, hi 이상이 이어지면 천천히 올림. 바뀌었으면 true */
+  govern(fps, lo = 55, hi = 58.5) {
     if (this.density !== 'auto' || !this.cells.size) return false;
-    const g = this.gov; g.low = fps < 53 ? g.low + 1 : 0; g.good = fps >= 58 ? g.good + 1 : 0; if (g.wait > 0) { g.wait--; g.low = 0; }
-    let a = this.auto; if (++g.age > 180) g.cap = 1;                                   // 3분 뒤에는 다시 늘려 봄
-    if (g.low >= 2) { if (g.up) { g.cap = a / 1.12; g.age = 0; } a = Math.max(.3, a * (fps < 42 ? .7 : .85)); g.up = false; g.low = 0; g.wait = 2; }
-    else if (g.good >= 8 && a < g.cap * .999) { a = Math.min(1, g.cap, a * 1.12); g.up = true; g.good = 0; g.wait = 1; }
-    if (a === this.auto) return false; this.auto = a; this.setDensity('auto'); return true;
+    const g = this.gov; g.low = fps < lo ? g.low + 1 : 0; g.good = fps >= hi ? g.good + 1 : 0; if (g.wait > 0) { g.wait--; g.low = 0; }
+    let l = this.level; if (++g.age > 180) g.cap = 0;                                  // 3분 뒤에는 다시 올려 봄
+    if (g.low >= 2) { if (g.up) { g.cap = l + 1; g.age = 0; } l += fps < lo * .8 ? 2 : 1; g.up = false; g.low = 0; g.wait = 2; }
+    else if (g.good >= 8 && l > g.cap) { l--; g.up = true; g.good = 0; g.wait = 1; }
+    l = Math.min(LEVELS.length - 1, l); if (l === this.level) return false; this.setLevel(l); return true;
   }
   setNight(on) { this.night = on; this.lights.visible = on && this.density !== 'off'; }
   setLight({ level }) { this.U.uNight.value = level; }

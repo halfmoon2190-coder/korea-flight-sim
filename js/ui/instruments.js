@@ -12,6 +12,8 @@ export class Instruments {
   constructor(canvas) {
     this.cv = canvas;
     this.ctx = canvas.getContext('2d');
+    // 창틀은 바뀔 때만 그리는 별도 캔버스, 계기는 계기판 크기의 작은 캔버스 (화면 전체를 매번 다시 그리지 않음)
+    this.frame = document.createElement('canvas'); this.frame.id = 'hudFrame'; canvas.before(this.frame); this.key = ''; this.tick = 0;
     this.visible = true;
     this.scale = 0.32;          // 계기판 높이 비율 (크게 0.40 / 보통 0.32 / 작게 0.25)
     this.trend = 0; this.lastIas = null;
@@ -22,15 +24,26 @@ export class Instruments {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.dpr = dpr;
     this.w = window.innerWidth; this.h = window.innerHeight;
-    this.cv.width = this.w * dpr; this.cv.height = this.h * dpr;
-    this.cv.style.width = this.w + 'px'; this.cv.style.height = this.h + 'px';
+    this.key = '';
+  }
+  hide() { if (this.key !== 'off') { this.key = 'off'; this.cv.hidden = this.frame.hidden = true; } this.lay = this.panelRect = null; }
+  /** 배치가 바뀌었을 때만: 캔버스 크기 · 창틀 · 계기판 바탕 */
+  layout(view, x0, y0, w, h) {
+    const key = [view === 'cockpit', x0, y0, w, h, this.w, this.h, this.dpr].join(); if (key === this.key) return false; this.key = key;
+    const d = this.dpr, px = Math.floor(x0 * d), py = Math.floor(y0 * d), cw = Math.ceil((x0 + w) * d) - px, ch = Math.ceil((y0 + h) * d) - py, st = this.cv.style;
+    this.cv.hidden = false; this.cv.width = cw; this.cv.height = ch;
+    st.left = px / d + 'px'; st.top = py / d + 'px'; st.right = st.bottom = 'auto'; st.width = cw / d + 'px'; st.height = ch / d + 'px';
+    this.org = [-px, -py];
+    if (!(this.frame.hidden = view !== 'cockpit')) {
+      const f = this.frame, g = f.getContext('2d'); f.width = this.w * d; f.height = this.h * d; f.style.width = this.w + 'px'; f.style.height = this.h + 'px';
+      g.setTransform(d, 0, 0, d, 0, 0); this.drawCockpitFrame(g, y0 - 6);
+    }
+    return true;
   }
 
   draw(ac, ctx2, dt) {
     const g = this.ctx;
-    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    g.clearRect(0, 0, this.w, this.h);
-    if (!this.visible) { this.lay = this.panelRect = null; return; }
+    if (!this.visible) return this.hide();
     const { view, guide, speeds } = ctx2;
     this.ap = ctx2.ap || null;
 
@@ -40,7 +53,7 @@ export class Instruments {
       this.trend += (a * 10 - this.trend) * Math.min(1, dt * 2);
     }
     this.lastIas = ac.ias;
-    if (ctx2.panel3d) { this.panelRect = this.lay = null; return; }      // 3D 조종석: 계기는 3D 화면에 그림
+    if (ctx2.panel3d) return this.hide();      // 3D 조종석: 계기는 3D 화면에 그림
 
     const withNd = !!ctx2.nd;
     const S = Math.round(clamp(Math.min(this.h * this.scale, (this.w - 40) / (withNd ? 3.1 : 2.3)), 150, 350));
@@ -50,15 +63,16 @@ export class Instruments {
     const x0 = view === 'cockpit' ? Math.round((this.w - panelW) / 2) : pad;
     const y0 = this.h - panelH - pad;
 
-    if (view === 'cockpit') this.drawCockpitFrame(g, y0 - 6);
-    g.fillStyle = C.panel;
-    roundRect(g, x0, y0, panelW, panelH, 12); g.fill();
+    const fresh = this.layout(view, x0, y0, panelW, panelH); this.tick++;
+    g.setTransform(this.dpr, 0, 0, this.dpr, ...this.org);
+    if (fresh) { g.fillStyle = C.panel; roundRect(g, x0, y0, panelW, panelH, 12); g.fill(); }
+    // 자세 · 속도 · 고도는 매번, 지도와 엔진 계기는 번갈아 (초당 15번)
 
     this.drawPFD(g, x0 + pad, y0 + pad, S, ac, guide, speeds);
     let sx = x0 + pad * 2 + S;
     this.lay = { S, pfd: [x0 + pad, y0 + pad], nd: withNd ? [sx, y0 + pad] : null, sys: withNd ? [sx + S + pad, y0 + pad] : null };     // 마우스 설명용 위치
-    if (withNd) { drawND(g, sx, y0 + pad, S, ac, ctx2.nd); sx += S + pad; }
-    this.drawSystems(g, sx, y0 + pad, sysW, S, ac, speeds);
+    if (withNd) { if (fresh || this.tick % 2) drawND(g, sx, y0 + pad, S, ac, ctx2.nd); sx += S + pad; }
+    if (fresh || !withNd || this.tick % 2 === 0) this.drawSystems(g, sx, y0 + pad, sysW, S, ac, speeds);
     this.panelRect = { x: x0, y: y0, w: panelW, h: panelH };
   }
 

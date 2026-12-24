@@ -38,6 +38,7 @@ import { runwayOptions, estimate } from './nav/divert.js';
 import { renderDest } from './ui/destpanel.js';
 import { CoachUI } from './ui/coachui.js';
 import { explain, hitRegion } from './ui/explain.js';
+import { measureGfx } from './ui/gfxtest.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -49,7 +50,8 @@ const store = {
 const quality = store.get('quality', 'medium');
 const renderer = new THREE.WebGLRenderer({ antialias: quality !== 'low', powerPreference: 'high-performance', logarithmicDepthBuffer: true });
 const dpr = window.devicePixelRatio || 1;
-renderer.setPixelRatio(quality === 'high' ? Math.min(dpr, 1.5) : quality === 'medium' ? Math.min(dpr, 1.0) : Math.min(dpr, 0.75));
+const baseRatio = quality === 'high' ? Math.min(dpr, 1.5) : quality === 'medium' ? Math.min(dpr, 1.0) : Math.min(dpr, 0.75);
+renderer.setPixelRatio(baseRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = quality !== 'low';
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -142,7 +144,7 @@ async function ensureKorea() {
   if (korea) return korea;
   $('loadingTerrain').hidden = false;
   korea = await createKoreaWorld(scene, quality, (f) => { $('loadBar').style.width = Math.round(f * 100) + '%'; });
-  korea.setSat(store.get('sat', true)); korea.setScenery(store.get('scenery', 'auto')); korea.scenery.auto = Math.min(1, Math.max(.3, +store.get('sceneryAuto', .6) || .6)); korea.setScenery(korea.scenery.density);
+  korea.setSat(store.get('sat', true)); korea.setScenery(store.get('scenery', 'auto')); korea.scenery.setLevel(store.get('gfxLevel', 3));
   scene.add(korea.group);
   minimap.setTerrain(korea);
   $('loadBar').style.width = '100%';
@@ -254,6 +256,20 @@ $('optFd').onchange = (e) => { store.set('fd', e.target.checked); ap.fd = e.targ
 $('opt3d').onchange = (e) => { cockpit3d = e.target.checked; store.set('cockpit3d_v2', cockpit3d); };
 $('optPanel').onchange = (e) => { panelSize = e.target.value; store.set('panelSize', panelSize); inst.scale = PANEL_SIZES[panelSize]; };
 $('optScenery').onchange = (e) => { store.set('scenery', e.target.value); korea?.setScenery(e.target.value); };
+$('gfxBtn').onclick = async () => {
+  const out = $('gfxOut'), btn = $('gfxBtn'); if (btn.disabled) return; btn.disabled = true; out.hidden = false; out.textContent = '측정 중… (몇 초 걸립니다)';
+  await new Promise(r => setTimeout(r, 60));
+  try {
+    const use3d = cockpit3d && rig.view === 'cockpit', hide = (os) => () => { const v = os.filter(o => o.visible); if (!v.length) return null; v.forEach(o => { o.visible = false; }); return () => v.forEach(o => { o.visible = true; }); };
+    const K = korea && world === korea ? korea : null, sc = K?.scenery, tr = K?.terrainRenderer;
+    const cases = K ? [['나무·집', hide([sc.group])], ['땅', hide([tr.group])], ['공항·도시', hide(K.group.children.filter(o => o !== sc.group && o !== tr.group))]] : [];
+    cases.push(['그림자', () => { if (!env.sun.castShadow) return null; env.sun.castShadow = false; return () => { env.sun.castShadow = true; }; }]);
+    const r = await measureGfx(renderer, () => renderView(use3d), cases);
+    out.textContent = `그래픽 칩: ${r.gpu}\n화면: ${r.px}${sc ? ` · 풍경 ${sc.density === 'auto' ? Math.round(sc.auto * 100) + '%' : sc.density}` : ''} · 최근 ${$('fps').textContent.replace('\n', ' · ')}\n`
+      + r.rows.map(([n, ms, x], i) => `${i ? '  └ ' : ''}${n}: ${ms.toFixed(1)}ms ${x}`).join('\n') + (K ? '' : '\n(노선 비행 중에 재면 땅 · 공항 · 나무를 나눠 보여 줍니다)');
+  } catch (e) { out.textContent = '측정하지 못했습니다: ' + e.message; }
+  btn.disabled = false; out.scrollIntoView({ block: 'nearest' });
+};
 $('optSat').onchange = (e) => { store.set('sat', e.target.checked); korea?.setSat(e.target.checked); };
 $('optShake').onchange = (e) => { store.set('shake', e.target.value); };
 $('optTraffic').onchange = (e) => { store.set('traffic', e.target.value); };
@@ -630,6 +646,9 @@ function steerHint(dt) {
 /* ───────── 화면 그리기: 계기판에 가려진 바깥 풍경은 계산하지 않음 ───────── */
 function renderView(use3d) {
   const W = window.innerWidth, H = window.innerHeight;
+  // 자동 조절: 느리면 바깥 풍경의 해상도를 조금 낮춤 (계기 · 글씨는 별도라 그대로, 3D 조종석은 계기가 흐려지므로 제외)
+  const ratio = baseRatio * (korea && world === korea && !use3d ? korea.scenery.resScale : 1);
+  if (Math.abs(renderer.getPixelRatio() - ratio) > .001) renderer.setPixelRatio(ratio);
   if (use3d) {
     cockpit.aim(rig.look);
     const r = cockpit.windowRect(camera, W, H);
@@ -759,8 +778,8 @@ function frame(now) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) {
     const f = fpsN / fpsAcc, sc = korea && world === korea ? korea.scenery : null; fpsAcc = 0; fpsN = 0;
-    if (sc && running && !frozen && !document.hidden && sc.govern(f)) store.set('sceneryAuto', +sc.auto.toFixed(2));
-    $('fps').textContent = Math.round(f) + ' fps' + (sc?.cells.size && sc.density === 'auto' && sc.auto < .995 ? ` · 풍경 ${Math.round(sc.auto * 100)}%` : '');
+    if (sc && running && !frozen && !document.hidden && (use3d ? sc.govern(f, 40, 50) : sc.govern(f))) store.set('gfxLevel', sc.level);
+    $('fps').textContent = Math.round(f) + ' fps' + (sc?.cells.size && sc.density === 'auto' && sc.auto < .995 ? `\n풍경 ${Math.round(sc.auto * 100)}%${sc.resScale < 1 && !use3d ? ` 선명 ${Math.round(sc.res * 100)}%` : ''}` : '');
   }
 }
 
