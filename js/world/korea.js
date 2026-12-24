@@ -8,6 +8,7 @@ import { mulberry } from './world.js';
 import { TaxiNet, taxiPads } from './taxinet.js';
 import { attachOsm } from './osmnet.js';
 import { buildOsmFacilities } from './osmfacilities.js';
+import { Scenery } from './scenery.js';
 import { buildTraffic } from './traffic.js';
 import { asphaltTexture, ASPHALT_M, concreteTexture, CONCRETE_M, pavementMaterial, planarUV } from './textures.js';
 
@@ -75,10 +76,14 @@ export async function createKoreaWorld(scene, quality, onProgress) {
   onProgress?.(0.8);
 
   // ── 도시 건물 · 야간 불빛 ──
-  const cities = buildCities(terrain, quality);
-  group.add(cities.group);
-  cities.lights.visible = false;
-  group.add(cities.lights);
+  const scn = new Scenery(terrain, quality, await fetch('data/scenery/index.json').then(r => r.ok ? r.json() : null).catch(() => null));   // 실제 건물 · 숲 (있는 지역만)
+  group.add(scn.group, scn.lights);
+  const real = CITIES.filter(c => { const p = toLatLon(c.x, c.z); return scn.covers(p.lat, p.lon); });
+  const cities = buildCities(terrain, quality, CITIES.filter(c => !real.includes(c))), old = buildCities(terrain, quality, real);           // old: 실제 건물을 껐을 때만 보임
+  group.add(cities.group, cities.lights, old.group, old.lights);
+  let night = false;
+  const showCities = () => { const off = scn.density === 'off' || !scn.ix; old.group.visible = off; old.lights.visible = off && night; cities.lights.visible = night; };
+  scn.setNight(false); showCities();
   onProgress?.(0.9);
 
   return {
@@ -91,11 +96,14 @@ export async function createKoreaWorld(scene, quality, onProgress) {
       for (const ap of airports) { const d = Math.hypot(pos.x - ap.geo.tower.x, pos.z - ap.geo.tower.z); if (d < bd) { bd = d; best = ap.geo.tower; } }
       return best;
     },
-    prime(camPos) { tr.prime(camPos); },
+    prime(camPos) { tr.prime(camPos); scn.update(camPos, 400); },
     setSat(on) { tr.setSat(on); },
     /** 출발지 주변 위성사진 미리 받기 (늦으면 기다리지 않음) */
-    preload(icao, ms = 5000) { const p = tr.preload(airports.find(a => a.icao === icao).geo.pos); return p && Promise.race([p, new Promise(r => setTimeout(r, ms))]); },
-    setNight(on) { cities.lights.visible = on; },
+    preload(icao, ms = 5000) { const at = airports.find(a => a.icao === icao).geo.pos, p = [tr.preload(at), scn.preload(at)].filter(Boolean); return p.length && Promise.race([Promise.all(p), new Promise(r => setTimeout(r, ms))]); },
+    setNight(on) { night = on; scn.setNight(on); showCities(); },
+    /** 나무 · 집 (실제 자료가 있는 지역): off/normal/busy */
+    setScenery(d) { scn.setDensity(d); showCities(); },
+    scenery: scn,
     /** 계류장 투광등 밝기 0~1 (가까운 주기장까지 거리) */
     floodAt(p) {
       if (!lightLevel) return 0;
@@ -104,7 +112,7 @@ export async function createKoreaWorld(scene, quality, onProgress) {
       return lightLevel * Math.max(0, Math.min(1, (150 - d) / 110));
     },
     /** 시간대 조명: level 0(낮)~1(밤) 공항 불빛, sun 해 방향, shadow 건물 그림자 진하기 */
-    setLight(o) { lightLevel = o.level; for (const f of facs) f.traverse(x => x.userData.setLight?.(o)); },
+    setLight(o) { lightLevel = o.level; scn.setLight(o); for (const f of facs) f.traverse(x => x.userData.setLight?.(o)); },
     /** 주기된 비행기 · 차량 배치 (비행 시작마다). keep: { ICAO: [비워 둘 주기장] } */
     planTraffic(seed, density, keep = {}) { airports.forEach((ap, i) => ap.traffic?.setPlan({ seed: seed + i * 977, density, keep: keep[ap.icao] || [] })); for (const ap of airports) ap.jetBridges?.setPlan(ap.traffic?.plan?.planes || [], keep[ap.icao]?.[0]); },
     /** 내 게이트 탑승교: 게이트 대기 · 주기 완료면 붙고, 푸시백 요청부터 물러남 */
@@ -114,7 +122,7 @@ export async function createKoreaWorld(scene, quality, onProgress) {
     },
     touchingParked: (pos, hdg) => airports.some(ap => ap.traffic?.touching(pos, hdg)),
     update(camPos, acPos, dt = 0) {
-      tr.update(camPos);
+      tr.update(camPos); scn.update(camPos);
       for (const ap of airports) ap.traffic?.update(dt, camPos);
       for (const r of runways) {
         if (Math.abs(camPos.x - r.center.x) < 25000 && Math.abs(camPos.z - r.center.z) < 25000) r.updatePapi(camPos);
@@ -187,7 +195,7 @@ function buildOsmFacilitiesAll(ap, quality) {
 }
 
 /* 도시 건물 (도시마다 인스턴스 1개) */
-function buildCities(terrain, quality) {
+function buildCities(terrain, quality, list) {
   const g = new THREE.Group();
   const dens = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1.1;
   const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
@@ -196,7 +204,7 @@ function buildCities(terrain, quality) {
   const m = new THREE.Matrix4(), col = new THREE.Color();
   const lp = [], lc = [];
   const warm = [new THREE.Color(1.0, 0.82, 0.5), new THREE.Color(1.0, 0.95, 0.85), new THREE.Color(1.0, 0.7, 0.35)];
-  for (const ct of CITIES) {
+  for (const ct of list) {
     const n = Math.round(Math.min(4000, ct.r * ct.r / 1e6 * 22 * dens));
     const inst = new THREE.InstancedMesh(box, mat, n);
     let k = 0;

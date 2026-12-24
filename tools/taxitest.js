@@ -9,6 +9,8 @@ import { attachOsm } from '../js/world/osmnet.js';
 import { existsSync, readFileSync } from 'node:fs';
 
 const USE_OSM = !process.argv.includes('--approx');   // --approx: OSM 없이 근사 배치로 검증
+import { decodeBuildings } from '../js/world/scenery.js';
+import { PNG } from 'pngjs';
 import { Taxi } from '../js/ops/taxi.js';
 import { planParking, footprint, hits, strip } from '../js/ops/parking.js';
 import { strips, sweep, wallSegs } from '../js/world/gates.js';
@@ -50,6 +52,29 @@ function gateClearance(icao) {
   check(`${icao} 게이트 출입 · 푸시백 중 건물 벽 통과 없음`, !bad.wall.size, `${ap.net.stands.length}곳 · 자세 ${n}개, 겹침 ${show(bad.wall)}`);
   check('  물러난 탑승교와 닿지 않음', !bad.bridge.size, show(bad.bridge));
   check('  탑승교가 붙고 떨어지는 동안 기수를 가로지르지 않음', !bad.move.size, `탑승교 게이트 ${ap.net.stands.filter(s => s.bridge).length}곳, 겹침 ${show(bad.move)}`);
+}
+
+/** 실제 건물 · 숲 자료가 활주로 · 유도로 · 게이트를 침범하지 않는지, 접근 경로(3°)보다 충분히 낮은지 */
+function sceneryClearance() {
+  const dir = new URL('../data/scenery/', import.meta.url), ix = JSON.parse(readFileSync(new URL('index.json', dir), 'utf8')), C = ix.chunk;
+  const D = { x: 0, z: 0 }, seg = (p, a, b) => { const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz) || 1, u = ((p.x - a.x) * dx + (p.z - a.z) * dz) / L; D.x = u; D.z = Math.abs((p.x - a.x) * -dz + (p.z - a.z) * dx) / L; return Math.hypot(u < 0 ? u : u > L ? u - L : 0, D.z); };
+  for (const icao of Object.keys(ix.regions)) {
+    const ap = prepare(AIRPORTS.find(a => a.icao === icao)), P = ap.geo.runways[0].center, N = ap.net, E = N.edges.map(e => [N.nodes[e.a], N.nodes[e.b]]), bad = [], tall = []; let n = 0, trees = 0, badT = 0;
+    const clear = (p, r) => { for (const w of ap.geo.runways) if (seg(p, w.A, w.B) < 75 + r) return '활주로'; for (const [a, b] of E) if (seg(p, a, b) < 25 + r) return '유도로'; return N.stands.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 30 + r) ? '게이트' : null; };
+    for (const [k, f] of Object.entries(ix.tiles)) {
+      const [i, j] = k.split(',').map(Number), raw = readFileSync(new URL(f + '.bin', dir)), L = decodeBuildings(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); n += L.length;
+      for (const b of L) {
+        const p = { x: i * C + b.x, z: j * C + b.z }; if (Math.hypot(p.x - P.x, p.z - P.z) > 9000) continue;
+        const c = clear(p, Math.min(b.w, b.l) / 2); if (c) bad.push(c);
+        for (const w of ap.geo.runways) for (const [a, e] of [[w.A, w.B], [w.B, w.A]]) { seg(p, a, e); if (D.x < -100 && D.z < 120 && b.h > 15 + -D.x * 0.035) tall.push(`${Math.round(-D.x)}m 앞 ${b.h}m`); }
+      }
+      const g = PNG.sync.read(readFileSync(new URL(f + '.png', dir))), m = g.width;
+      for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) if (g.data[(y * m + x) * 4]) { trees++; const p = { x: i * C + x * 10 + 5, z: j * C + y * 10 + 5 }; if (Math.abs(p.x - P.x) < 2500 && Math.abs(p.z - P.z) < 2500 && clear(p, 8)) badT++; }
+    }
+    check(`${icao} 건물이 활주로 · 유도로 · 게이트를 침범하지 않음`, n > 1000 && !bad.length, `${n.toLocaleString()}채, 침범 ${bad.length}`);
+    check('  활주로 앞 건물이 접근 경로보다 낮음', !tall.length, tall.slice(0, 4).join(', ') || '없음');
+    check('  나무가 활주로 · 유도로 · 게이트를 침범하지 않음', trees > 1000 && !badT, `숲 ${Math.round(trees / 1e4).toLocaleString()}㎢, 침범 ${badT}`);
+  }
 }
 
 function sim(ac, taxi, seconds, done) {
@@ -173,6 +198,8 @@ for (const a of AIRPORTS) {
 }
 
 if (USE_OSM) { console.log('\n=== 게이트 여유 (벽 · 탑승교) ==='); for (const a of AIRPORTS) gateClearance(a.icao); }
+
+if (USE_OSM) { console.log('\n=== 나무 · 집 (실제 자료) ==='); sceneryClearance(); }
 
 console.log('\n=== 출발 지상 활주 ===');
 departure('RKSI', '33L', 3, true);

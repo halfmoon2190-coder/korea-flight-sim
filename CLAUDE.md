@@ -69,13 +69,19 @@
   - 소프트웨어 렌더링 프레임 시간(제주 이륙, 1536×730): 3D 바깥 248→189ms, 3D 계기 304→78ms, 2D 210→138ms. 사용자 PC 45fps 이상 확인
 - 위성사진 지형(2026-12, 사용자 승인: 제주 시험 적용 → 괜찮으면 인천 · 김해 · 비행 구간으로 확대): `data/sat/<지역>_<i>_<j>.jpg` + `index.json`, 제주 15장 3.4MB
   - 1차 사용자 확인: 2D 60fps 가까이, 다만 "예전보다 나아졌는지 잘 모르겠다" → 대비 · 선명도 올림(`grade`/`sharpen`), 시작 전 미리 받기 26→48km(12NM 시작 때 발밑 사진이 늦게 뜨던 문제)
-  - 다음 제안(승인 전): 낮은 고도용 입체 나무 · 집을 사진 색(숲/시가지)에 맞춰 배치
   - 조각 1장 = 지형 청크 1개(16km). 공항 9km 안은 1600px(10m), 나머지 800px(20m). 바다뿐인 조각은 없음 → 기존 바다색과 이어지게 구워 둠
   - 만들기: `pip install rasterio numpy pillow scipy` → `python3 tools/build_sat.py RKPC --cache <임시 폴더>` (클라우드에서 AWS sentinel-cogs 직접 받기 가능). 지역 추가 = `REGIONS`에 맑은 날 장면 · 범위 · UTM 구역 추가
   - 활주로 · 유도로 자리는 주변 풀색으로 메움(`pave_mask`). 바다색은 terrain.js `C` · `rawHeight`와 같은 식이므로 그쪽을 바꾸면 다시 만들 것. `MAP_MEAN` = terrain.js `SAT_MEAN`
   - terrain.js `satMaterial()`: 사진 + 무늬 2장 읽기(무늬로 읽는 위치를 흔들어 가까이서 덜 흐리게). 사진은 청크가 보일 때 받고 멀어지면 버림, 한 프레임에 1장씩 적용. 못 받으면 기존 색 그대로
   - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/2 · 8/4로 둠
   - 메뉴 `store 'sat'`(기본 켬, 바로 적용). 출처 표기 필수: "Contains modified Copernicus Sentinel data 2024"
+- 입체 나무 · 집(2026-12, 사용자 승인: 제주 시험 → 괜찮으면 인천 · 김해로): `data/scenery/<지역>_<i>_<j>.bin`(건물 9바이트씩) · `.png`(숲 1비트, 10m) + `index.json`, 제주 8.6만 채 1.6MB
+  - 건물 = Overture Maps(OSM + 동아시아 건물 자료) 실제 위치 · 크기 · 방향, 높이와 지붕색은 대부분 추정. 숲 = ESA WorldCover 2021. 출처 표기 필수(fly.html · index.html · README). 배포판(release) 이름은 두어 달마다 지워지므로 `REL`을 최신으로 바꿀 것
+  - 만들기: `python3 tools/build_scenery.py RKPC --cache <임시 폴더>` (pyarrow shapely requests 추가 필요, S3에서 직접 받기 가능 · 1분 이내). 지역 = build_sat.py `REGIONS`
+  - 공항 경계 · 활주로 · 유도로 · 진입등 자리는 굽는 단계에서 비움, 공항 주변 높이는 제한. taxitest '나무 · 집'이 침범 여부를 검사
+  - `js/world/scenery.js` `Scenery`: 건물 2km · 나무 1km 칸별 InstancedMesh. 보이는 거리 = K × 크기(큰 순서로 정렬 → `trim()`이 count만 조절), 셰이더가 거리 끝에서 높이를 줄여 서서히 나타남. 900m 밖 나무는 `treeFar`
+  - 자료가 있는 도시는 기존 임의 상자 건물(`old`)을 숨김. 충돌 판정은 없음. 메뉴 `store 'scenery'` off/normal/busy(바로 적용)
+  - 비용(소프트웨어 렌더링 960×540, 없음→보통): 5NM 외부 351→437ms, 2,500m 앞 조종석 225→310ms. 사용자 PC 프레임은 확인 전
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22
