@@ -6,7 +6,7 @@ import { mulberry } from './world.js';
 
 const CHUNK = 16000, REC = 9, SINK = 3;
 const HOUSE = { cell: 2000, max: 13000 }, TREE = { cell: 1000, max: 4200 };
-const KQ = { low: 0.55, medium: 1, high: 1.45 }, KD = { off: 0, normal: 1, busy: 1.5 };
+const KQ = { low: 0.55, medium: 1, high: 1.45 }, KD = { off: 0, auto: 1, normal: 1, busy: 1.5 };
 const KB = 360, KT = 155, NEAR_TREE = 900;                     // 보이는 거리(m) / 크기(m)
 // 지붕색: build_scenery.py의 번호 순서
 const ROOFS = [0xd9dad6, 0xb4b6b3, 0x8d9191, 0x5d6265, 0x5f8a6c, 0xb9683f, 0x94483a, 0x4b78a6, 0x7c5f4a, 0xe4ebea], GLASS = 9;
@@ -20,13 +20,13 @@ export function decodeBuildings(buf) {
 
 /* ───────── 모양 ───────── */
 function shape(quads) {
-  const pos = [], nor = [], roof = [], wu = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  for (const [r, axis, ...p] of quads) for (let i = 1; i < p.length - 1; i++) {
-    a.set(...p[0]); b.set(...p[i]).sub(a); c.set(...p[i + 1]).sub(a); b.cross(c).normalize();
-    for (const k of [0, i, i + 1]) { pos.push(...p[k]); nor.push(b.x, b.y, b.z); roof.push(r); wu.push(axis === 'x' ? p[k][0] + 0.5 : p[k][2] + 0.5, axis === 'x' ? 0 : 1); }
+  const pos = [], nor = [], roof = [], wu = [], idx = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const [r, axis, ...p] of quads) {
+    a.set(...p[0]); b.set(...p[1]).sub(a); c.set(...p[2]).sub(a); b.cross(c).normalize(); const v0 = pos.length / 3; for (let i = 1; i < p.length - 1; i++) idx.push(v0, v0 + i, v0 + i + 1);
+    for (let k = 0; k < p.length; k++) { pos.push(...p[k]); nor.push(b.x, b.y, b.z); roof.push(r); wu.push(axis === 'x' ? p[k][0] + 0.5 : p[k][2] + 0.5, axis === 'x' ? 0 : 1); }
   }
   const g = new THREE.BufferGeometry(); for (const [n, d, s] of [['position', pos, 3], ['normal', nor, 3], ['roof', roof, 1], ['wu', wu, 2]]) g.setAttribute(n, new THREE.Float32BufferAttribute(d, s));
-  return g;
+  g.setIndex(idx); return g;
 }
 const walls = (t) => [
   [0, 'x', [-.5, 0, .5], [.5, 0, .5], [.5, t, .5], [-.5, t, .5]], [0, 'x', [.5, 0, -.5], [-.5, 0, -.5], [-.5, t, -.5], [.5, t, -.5]],
@@ -49,6 +49,11 @@ function treeGeo(far) {
 }
 
 /* ───────── 재질 ───────── */
+/** 로그 깊이를 화소가 아니라 정점에서 계산: gl_FragDepth를 쓰지 않아야 가려진 화소를 그래픽 칩이 미리 거름 (작은 물체라 보간 오차는 무시할 만함) */
+function vertexDepth(s) {
+  s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_pars_vertex>', 'uniform float logDepthBufFC;').replace('#include <logdepthbuf_vertex>', 'gl_Position.z = (log2(max(1e-6, gl_Position.w + 1.0)) * logDepthBufFC - 1.0) * gl_Position.w;');
+  s.fragmentShader = s.fragmentShader.replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '');
+}
 /** 창문 무늬 한 칸(폭 4m × 층 3.1m): 밝기 = 벽, 투명도 채널 대신 파랑이 낮은 곳 = 창 */
 function wallTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
@@ -86,7 +91,7 @@ function houseMaterial(U) {
           float lit = mix(step(0.62, fract(sin(dot(q + vKind.z * 91.0, vec2(41.3, 17.7))) * 9137.3)), 0.38, blur);
           totalEmissiveRadiance += vec3(1.0, 0.78, 0.46) * clamp((0.9 - win) * 1.6, 0.0, 1.0) * lit * isW * uNight * 0.8;
         }`);
-    // vColor를 쓰기 위해 색 채널을 항상 켬
+    vertexDepth(s);
   };
   m.vertexColors = false; m.customProgramCacheKey = () => 'scnHouse';
   return m;
@@ -96,6 +101,7 @@ function treeMaterial(U) {
   m.onBeforeCompile = (s) => {
     s.uniforms.uKT = U.uKT;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uKT;').replace('#include <begin_vertex>', `#include <begin_vertex>${FADE('uKT', TREE.max)} transformed *= sIn;`);
+    vertexDepth(s);
   };
   m.customProgramCacheKey = () => 'scnTree';
   return m;
@@ -105,18 +111,27 @@ function treeMaterial(U) {
 export class Scenery {
   /** index: data/scenery/index.json, terrain: 높이 계산 */
   constructor(terrain, quality, index) {
-    this.t = terrain; this.ix = index; this.q = KQ[quality] || 1; this.density = 'normal'; this.tiles = new Map(); this.cells = new Map(); this.group = new THREE.Group(); this.lights = new THREE.Group();
+    this.t = terrain; this.ix = index; this.q = KQ[quality] || 1; this.density = 'auto'; this.auto = .6; this.gov = { low: 0, good: 0, cap: 1, wait: 4, age: 0, up: false }; this.tiles = new Map(); this.cells = new Map(); this.group = new THREE.Group(); this.lights = new THREE.Group();
     this.at = new THREE.Vector3(1e9, 0, 0); this.night = false;
     this.U = { uKB: { value: 0 }, uKT: { value: 0 }, uNight: { value: 0 }, uWall: { value: wallTexture() } };
     this.geo = { flat: flatGeo(), hip: hipGeo(), tree: treeGeo(false), treeFar: treeGeo(true) }; this.mat = { house: houseMaterial(this.U), tree: treeMaterial(this.U) };
     this.lightMat = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true, fog: true });
-    this.setDensity('normal');
+    this.setDensity('auto');
   }
   covers(lat, lon) { return Object.values(this.ix?.regions || {}).some(({ bbox: b }) => lat > b[0] && lat < b[2] && lon > b[1] && lon < b[3]); }
   setDensity(d) {
-    this.density = d in KD ? d : 'normal'; const k = KD[this.density] * this.q;
+    this.density = d in KD ? d : 'auto'; const k = KD[this.density] * this.q * (this.density === 'auto' ? this.auto : 1);
     this.kb = this.U.uKB.value = KB * k; this.kt = this.U.uKT.value = KT * k; this.group.visible = k > 0; this.at.x = 1e9;
     this.lights.visible = this.night && k > 0; if (!k) for (const key of [...this.cells.keys()]) this.drop(key);
+  }
+  /** 자동: 1초마다 fps를 받아 보이는 거리를 0.3~1배로 조절. 느리면 빨리 줄이고, 여유가 이어지면 천천히 늘림. 바뀌었으면 true */
+  govern(fps) {
+    if (this.density !== 'auto' || !this.cells.size) return false;
+    const g = this.gov; g.low = fps < 53 ? g.low + 1 : 0; g.good = fps >= 58 ? g.good + 1 : 0; if (g.wait > 0) { g.wait--; g.low = 0; }
+    let a = this.auto; if (++g.age > 180) g.cap = 1;                                   // 3분 뒤에는 다시 늘려 봄
+    if (g.low >= 2) { if (g.up) { g.cap = a / 1.12; g.age = 0; } a = Math.max(.3, a * (fps < 42 ? .7 : .85)); g.up = false; g.low = 0; g.wait = 2; }
+    else if (g.good >= 8 && a < g.cap * .999) { a = Math.min(1, g.cap, a * 1.12); g.up = true; g.good = 0; g.wait = 1; }
+    if (a === this.auto) return false; this.auto = a; this.setDensity('auto'); return true;
   }
   setNight(on) { this.night = on; this.lights.visible = on && this.density !== 'off'; }
   setLight({ level }) { this.U.uNight.value = level; }

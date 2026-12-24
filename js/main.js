@@ -142,7 +142,7 @@ async function ensureKorea() {
   if (korea) return korea;
   $('loadingTerrain').hidden = false;
   korea = await createKoreaWorld(scene, quality, (f) => { $('loadBar').style.width = Math.round(f * 100) + '%'; });
-  korea.setSat(store.get('sat', true)); korea.setScenery(store.get('scenery', 'normal'));
+  korea.setSat(store.get('sat', true)); korea.setScenery(store.get('scenery', 'auto')); korea.scenery.auto = Math.min(1, Math.max(.3, +store.get('sceneryAuto', .6) || .6)); korea.setScenery(korea.scenery.density);
   scene.add(korea.group);
   minimap.setTerrain(korea);
   $('loadBar').style.width = '100%';
@@ -185,7 +185,7 @@ function buildRouteMenu() {
   if (b.note) info += `<br>※ ${b.short}: ${b.note}`;
   $('routeInfo').innerHTML = info;
   $('optTraffic').value = store.get('traffic', 'normal');
-  $('optSat').checked = store.get('sat', true); $('optScenery').value = store.get('scenery', 'normal');
+  $('optSat').checked = store.get('sat', true); $('optScenery').value = store.get('scenery', 'auto');
   $('optShake').value = store.get('shake', 'normal');
   $('optTaxiIn').checked = store.get('taxiIn', true);
   $('optCruiseFf').value = String(store.get('cruiseFf', 4));
@@ -662,7 +662,7 @@ function groundShake(dt) {
 
 /* ───────── 메인 루프 ───────── */
 const DT = 1 / 120;
-let acc = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, warnT = 0, spT = 0, fcuT = 0;
+let acc = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, hudT = 1, warnT = 0, spT = 0, fcuT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -721,6 +721,7 @@ function frame(now) {
   } else clouds.update(camera.position, null);
   // 밤 등화: 게이트에서는 끔, 지상 저속은 활주등(약하게), 이착륙은 착륙등
   const atGate = taxi.active && ['gate', 'pushWait', 'push', 'parked'].includes(taxi.stage) || taxi.stage === 'parked';
+  landLight.visible = env.time === 'night';                        // 낮에는 조명 계산에서 아예 뺌 (세기 0이어도 모든 화소가 계산함)
   landLight.intensity = env.time !== 'night' || ac.gearPos <= 0.5 || !running || atGate ? 0 : ac.wow && ac.gs < 30 * KT ? 3e4 : 2.5e5;
   world.update(camera.position, ac.pos, frozen ? 0 : dt);
   tug.update(frozen ? 0 : dt * timeScale, ac, taxi, floodK);
@@ -734,7 +735,8 @@ function frame(now) {
 
   const guide = lastGuideInfo = computeGuide();
   const ndCtx = running ? { world, plan: ap.plan, ap, range: ndRange, airports: ndAirports(), wind: windInfo() } : null;
-  inst.draw(ac, { view: rig.view, guide, speeds, ap, nd: ndCtx, panel3d: use3d }, frozen ? 0 : dt);
+  // 계기판은 1초에 30번이면 충분 (매 프레임 그리면 그래픽 칩 부담이 큼)
+  hudT += dt; if (hudT > 0.028) { inst.draw(ac, { view: rig.view, guide, speeds, ap, nd: ndCtx, panel3d: use3d }, frozen ? 0 : hudT); hudT = 0; }
   if (use3d) {
     cockpit.update(ac, ap, inst, { guide, speeds, nd: ndCtx || { world, plan: null, ap, range: ndRange, airports: [] }, mcdu: mcduInfo() }, lastWarnings, dt, env);
   }
@@ -755,7 +757,11 @@ function frame(now) {
     input.padState.buttons.forEach((b, i) => { const r = $('btnRow' + i); if (r) r.classList.toggle('on', !!b); });
   }
   fpsAcc += dt; fpsN++;
-  if (fpsAcc > 1) { $('fps').textContent = Math.round(fpsN / fpsAcc) + ' fps'; fpsAcc = 0; fpsN = 0; }
+  if (fpsAcc > 1) {
+    const f = fpsN / fpsAcc, sc = korea && world === korea ? korea.scenery : null; fpsAcc = 0; fpsN = 0;
+    if (sc && running && !frozen && !document.hidden && sc.govern(f)) store.set('sceneryAuto', +sc.auto.toFixed(2));
+    $('fps').textContent = Math.round(f) + ' fps' + (sc?.cells.size && sc.density === 'auto' && sc.auto < .995 ? ` · 풍경 ${Math.round(sc.auto * 100)}%` : '');
+  }
 }
 
 // 시작 시 메뉴 뒤 배경으로 접근 장면을 보여줌

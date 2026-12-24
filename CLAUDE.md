@@ -73,15 +73,20 @@
   - 만들기: `pip install rasterio numpy pillow scipy` → `python3 tools/build_sat.py RKPC --cache <임시 폴더>` (클라우드에서 AWS sentinel-cogs 직접 받기 가능). 지역 추가 = `REGIONS`에 맑은 날 장면 · 범위 · UTM 구역 추가
   - 활주로 · 유도로 자리는 주변 풀색으로 메움(`pave_mask`). 바다색은 terrain.js `C` · `rawHeight`와 같은 식이므로 그쪽을 바꾸면 다시 만들 것. `MAP_MEAN` = terrain.js `SAT_MEAN`
   - terrain.js `satMaterial()`: 사진 + 무늬 2장 읽기(무늬로 읽는 위치를 흔들어 가까이서 덜 흐리게). 사진은 청크가 보일 때 받고 멀어지면 버림, 한 프레임에 1장씩 적용. 못 받으면 기존 색 그대로
-  - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/2 · 8/4로 둠
+  - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/1 · 8/4로 둠
   - 메뉴 `store 'sat'`(기본 켬, 바로 적용). 출처 표기 필수: "Contains modified Copernicus Sentinel data 2024"
 - 입체 나무 · 집(2026-12, 사용자 승인: 제주 시험 → 괜찮으면 인천 · 김해로): `data/scenery/<지역>_<i>_<j>.bin`(건물 9바이트씩) · `.png`(숲 1비트, 10m) + `index.json`, 제주 8.6만 채 1.6MB
   - 건물 = Overture Maps(OSM + 동아시아 건물 자료) 실제 위치 · 크기 · 방향, 높이와 지붕색은 대부분 추정. 숲 = ESA WorldCover 2021. 출처 표기 필수(fly.html · index.html · README). 배포판(release) 이름은 두어 달마다 지워지므로 `REL`을 최신으로 바꿀 것
   - 만들기: `python3 tools/build_scenery.py RKPC --cache <임시 폴더>` (pyarrow shapely requests 추가 필요, S3에서 직접 받기 가능 · 1분 이내). 지역 = build_sat.py `REGIONS`
   - 공항 경계 · 활주로 · 유도로 · 진입등 자리는 굽는 단계에서 비움, 공항 주변 높이는 제한. taxitest '나무 · 집'이 침범 여부를 검사
   - `js/world/scenery.js` `Scenery`: 건물 2km · 나무 1km 칸별 InstancedMesh. 보이는 거리 = K × 크기(큰 순서로 정렬 → `trim()`이 count만 조절), 셰이더가 거리 끝에서 높이를 줄여 서서히 나타남. 900m 밖 나무는 `treeFar`
-  - 자료가 있는 도시는 기존 임의 상자 건물(`old`)을 숨김. 충돌 판정은 없음. 메뉴 `store 'scenery'` off/normal/busy(바로 적용)
-  - 비용(소프트웨어 렌더링 960×540, 없음→보통): 5NM 외부 351→437ms, 2,500m 앞 조종석 225→310ms. 사용자 PC 프레임은 확인 전
+  - 자료가 있는 도시는 기존 임의 상자 건물(`old`)을 숨김. 충돌 판정은 없음. 메뉴 `store 'scenery'` auto(기본)/off/normal/busy(바로 적용)
+  - 비용(소프트웨어 렌더링 960×540, 없음→보통): 5NM 외부 351→437ms, 2,500m 앞 조종석 225→310ms. **사용자 PC에서 첫 버전(보통 고정)은 60→약 35fps로 떨어짐**
+- 풍경 경량화(2026-12, 위 35fps 때문): 사용자 PC 결과는 확인 전
+  - `Scenery.govern(fps)`: 메뉴 '자동'일 때 main.js가 1초마다 fps를 넘기면 보이는 거리를 0.3~1배로 조절(53 미만이 2번이면 줄이고 58 이상이 8번이면 늘림, 늘렸다가 느려지면 3분간 상한 유지). `store 'sceneryAuto'`에 기억, 처음 0.6. fps 옆에 '풍경 N%'
+  - terrain.js: 가까운 청크를 블록(4×4 · 2×2)으로 나눠 화면 밖 블록 제외 → `chunk.parts`(메시 여러 개, 정점 공유). 먼 땅은 잔디 무늬를 읽지 않음, 가장 촘촘한 격자는 5km 안만
+  - 집 · 나무 재질은 `vertexDepth()`로 gl_FragDepth를 쓰지 않음(그래픽 칩이 가려진 화소를 미리 거르게). 착륙등은 낮에 `visible=false`. 2D 계기판은 초당 30번만 그림
+  - 소프트웨어 렌더링 3km 앞 외부 시점: 삼각형 868k → 보통 553k · 60% 472k · 40% 430k, 풍경이 더하는 시간 63 → 60% 25 · 40% 15ms
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22

@@ -172,7 +172,7 @@ export function terrainColor(h, slope, x, z, aw, out) {
 const CHUNK = 16000;   // 청크 크기 m
 
 // 위성사진 조각(data/sat, tools/build_sat.py): 청크 하나에 사진 한 장. 사진이 도착하면 그 청크의 재질만 바꿔 끼움
-const ANISO = { low: [2, 1], medium: [4, 2], high: [8, 4] };   // 비스듬히 볼 때 선명도 [사진, 무늬] — 땅을 그리는 시간에 크게 영향
+const ANISO = { low: [2, 1], medium: [4, 1], high: [8, 4] };   // 비스듬히 볼 때 선명도 [사진, 무늬] — 땅을 그리는 시간에 크게 영향
 const SAT_MEAN = 0.866;   // detailTexture 평균값 — 사진 밝기가 달라지지 않게 나눠 줌
 function satMaterial(tex, map, quality) {
   const m = new THREE.MeshLambertMaterial({ map }), low = quality === 'low', grass = grassUniform();
@@ -181,7 +181,9 @@ function satMaterial(tex, map, quality) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvSat = position.xz / ${CHUNK.toFixed(1)};`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSat; uniform sampler2D uSat; uniform sampler2D uGrass;')
       .replace('#include <map_fragment>', `float dM = texture2D(map, vMapUv).r - ${SAT_MEAN};
-        float gN = ${low ? '0.0' : 'texture2D(uGrass, vMapUv * 26.0).r - 0.5'};
+        float gN = 0.0;
+        ${low ? '' : `vec2 gU = vMapUv * 26.0, gX = dFdx(gU), gY = dFdy(gU);
+        if (max(dot(gX, gX), dot(gY, gY)) < 0.5) gN = textureGrad(uGrass, gU, gX, gY).r - 0.5;     // 멀면 무늬가 평균이 되므로 읽지 않음`}
         // 사진(10m 화소)을 무늬만큼 살짝 흔들어 읽음: 가까이서 번져 보이는 경계가 풀 · 흙 경계처럼 또렷해짐 (멀면 무늬가 평균이 되어 영향 없음)
         diffuseColor.rgb *= texture2D(uSat, vSat + vec2(gN * 14.0 + dM * 50.0, dM * 70.0 - gN * 12.0) / ${CHUNK.toFixed(1)}).rgb;
         diffuseColor.rgb *= (1.0 + dM * 0.9) * (1.0 + gN * vec3(0.7, 0.58, 0.62));`);
@@ -209,7 +211,7 @@ export class TerrainRenderer {
 
   lodFor(dist, overDetail) {
     const q = this.quality === 'low' ? 0.6 : this.quality === 'high' ? 1.3 : 1;
-    if (dist < 7000 * q && overDetail) return 256;
+    if (dist < 5000 * q && overDetail) return 256;
     if (dist < 14000 * q) return 128;
     if (dist < 30000 * q) return 64;
     if (dist < 55000 * q) return 32;
@@ -238,8 +240,10 @@ export class TerrainRenderer {
   dropPhoto(key) { const p = this.photos.get(key); if (!p) return; this.photos.delete(key); p.mat?.dispose(); if (p.tex) { p.tex.dispose(); p.tex.image?.close?.(); } }
   matFor(key) { return (this.satOn && this.photos.get(key)?.shown && this.photos.get(key).mat) || this.mat; }
   /** 도착한 사진을 화면에 적용 (한 번에 max장: 그래픽 카드로 보내는 시간을 나눔) */
-  showPhotos(max = 1) { for (; max > 0 && this.ready.length; max--) { const k = this.ready.shift(), p = this.photos.get(k); if (!p?.mat) continue; p.shown = true; const c = this.chunks.get(k); if (c) c.mesh.material = this.matFor(k); } }
-  setSat(on) { this.satOn = on; for (const [k, c] of this.chunks) { if (on) this.loadPhoto(k); c.mesh.material = this.matFor(k); } }
+  showPhotos(max = 1) { for (; max > 0 && this.ready.length; max--) { const k = this.ready.shift(), p = this.photos.get(k); if (!p?.mat) continue; p.shown = true; this.paint(k); } }
+  paint(k) { const c = this.chunks.get(k), m = this.matFor(k); if (c) for (const p of c.parts) p.material = m; }
+  removeParts(c) { for (const p of c.parts) { this.group.remove(p); p.geometry.dispose(); } }
+  setSat(on) { this.satOn = on; for (const k of this.chunks.keys()) { if (on) this.loadPhoto(k); this.paint(k); } }
   /** 출발 전에 주변 사진을 미리 받음 */
   preload(pos, r = 48000) {
     if (!this.satOn || !this.sat) return null;
@@ -266,7 +270,7 @@ export class TerrainRenderer {
       if (!ch || ch.lod !== lod) jobs.push({ key, i, j, lod, dist, ch });
     }
     for (const [key, ch] of this.chunks) {
-      if (!want.has(key)) { this.group.remove(ch.mesh); ch.mesh.geometry.dispose(); this.chunks.delete(key); this.dropPhoto(key); }
+      if (!want.has(key)) { this.removeParts(ch); this.chunks.delete(key); this.dropPhoto(key); }
     }
     jobs.sort((a, b) => (a.ch ? 1 : 0) - (b.ch ? 1 : 0) || a.dist - b.dist);
     const t0 = performance.now();
@@ -285,10 +289,12 @@ export class TerrainRenderer {
 
   indexFor(n) {
     if (this.indexCache.has(n)) return this.indexCache.get(n);
-    const v = n + 1, idx = [];
+    // 가까운(촘촘한) 청크는 블록으로 나눠 화면 밖 블록을 그리지 않음: 블록별 삼각형을 이어 붙이고 시작 위치를 기록
+    const v = n + 1, B = n >= 128 ? 4 : n >= 64 ? 2 : 1, cell = n / B, blocks = Array.from({ length: B * B }, () => []);
+    const blk = (x, y) => blocks[Math.min(B - 1, Math.floor(y / cell)) * B + Math.min(B - 1, Math.floor(x / cell))];
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const a = y * v + x, b = a + 1, c = a + v, d = c + 1;
-      idx.push(a, c, b, b, c, d);
+      blk(x, y).push(a, c, b, b, c, d);
     }
     // 가장자리 치마(skirt): 4변
     const base = v * v;
@@ -299,10 +305,11 @@ export class TerrainRenderer {
     for (let y = n - 1; y >= 1; y--) ring.push(y * v);             // 서
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length], sa = base + k, sb = base + (k + 1) % ring.length;
-      idx.push(a, b, sa, b, sb, sa);
+      blk(Math.min(a % v, b % v), Math.min(Math.floor(a / v), Math.floor(b / v))).push(a, b, sa, b, sb, sa);
     }
+    const idx = [], ranges = []; for (const q of blocks) { ranges.push([idx.length, q.length]); for (const i of q) idx.push(i); }
     const arr = new THREE.BufferAttribute((base + ring.length) > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1);
-    const res = { attr: arr, ring };
+    const res = { attr: arr, ring, ranges, B };
     this.indexCache.set(n, res);
     return res;
   }
@@ -349,25 +356,18 @@ export class TerrainRenderer {
       pos[k * 3] = pos[src * 3]; pos[k * 3 + 1] = pos[src * 3 + 1] - drop; pos[k * 3 + 2] = pos[src * 3 + 2];
       nrm.copyWithin(k * 3, src * 3, src * 3 + 3); col.copyWithin(k * 3, src * 3, src * 3 + 3); uv.copyWithin(k * 2, src * 2, src * 2 + 2);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    g.setIndex(this.indexFor(n).attr);
-    g.computeBoundingSphere();
-    const old = this.chunks.get(key);
-    let mesh;
-    if (old) { mesh = old.mesh; mesh.geometry.dispose(); mesh.geometry = g; }
-    else {
-      if (this.satOn) this.loadPhoto(key);
-      mesh = new THREE.Mesh(g, this.matFor(key));
-      mesh.position.set(ox, 0, oz);
-      mesh.receiveShadow = this.quality !== 'low';
-      mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      this.group.add(mesh);
-    }
-    this.chunks.set(key, { mesh, lod, overDetail: old ? old.overDetail : this.overDetail(ox + CHUNK / 2, oz + CHUNK / 2) });
+    const at = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(nrm, 3), color: new THREE.BufferAttribute(col, 3), uv: new THREE.BufferAttribute(uv, 2) };
+    const old = this.chunks.get(key), { attr, ranges, B } = this.indexFor(n), m = n / B, size = CHUNK / B;
+    if (old) this.removeParts(old); else if (this.satOn) this.loadPhoto(key);
+    // 블록마다 같은 정점을 나눠 쓰는 메시 (그릴 범위와 경계 구만 다름)
+    const parts = ranges.map(([start, count], q) => {
+      const g = new THREE.BufferGeometry(), bx = q % B, by = Math.floor(q / B); for (const k in at) g.setAttribute(k, at[k]);
+      g.setIndex(attr); g.setDrawRange(start, count);
+      let lo = Infinity, hi = -Infinity; for (let y = by * m; y <= (by + 1) * m; y++) for (let x = bx * m; x <= (bx + 1) * m; x++) { const h = pos[(y * v + x) * 3 + 1]; if (h < lo) lo = h; if (h > hi) hi = h; }
+      lo -= drop; g.boundingSphere = new THREE.Sphere(new THREE.Vector3((bx + .5) * size, (lo + hi) / 2, (by + .5) * size), Math.hypot(size * Math.SQRT1_2, (hi - lo) / 2));
+      const mesh = new THREE.Mesh(g, this.matFor(key)); mesh.position.set(ox, 0, oz); mesh.receiveShadow = this.quality !== 'low'; mesh.matrixAutoUpdate = false; mesh.updateMatrix(); this.group.add(mesh); return mesh;
+    });
+    this.chunks.set(key, { parts, lod, overDetail: old ? old.overDetail : this.overDetail(ox + CHUNK / 2, oz + CHUNK / 2) });
   }
 }
 
