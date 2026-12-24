@@ -18,7 +18,7 @@ export class CoachUI {
     const fly = this.fly = el('div'); fly.id = 'coachFly'; fly.hidden = true;
     const hl = this.hl = el('div'); hl.id = 'coachHl'; hl.hidden = true;
     const tip = this.tip = el('div', 'tip'); tip.id = 'exTip'; tip.hidden = true;
-    document.body.append(box, hl, tip); document.getElementById('toast').before(cue, fly);
+    document.body.append(box, fly, hl, tip); document.getElementById('toast').before(cue);
     window.addEventListener('pointermove', (e) => { this.mouse = { x: e.clientX, y: e.clientY, target: e.target, down: e.buttons > 0 }; this.hover(); });
     window.addEventListener('pointerdown', () => { this.tip.hidden = true; });
     document.addEventListener('pointerleave', () => { this.mouse = null; this.tip.hidden = true; });
@@ -59,13 +59,14 @@ export class CoachUI {
       if (step.alt) btn(step.alt.label, '', () => step.alt.run(this.api.actions));
       if (step.skip) btn('건너뛰기', 'ghost', () => this.api.onSkip());
       this.btns.replaceChildren(...bs); this.btns.hidden = !bs.length;
-      this.cue.hidden = !(urgent || step.id === 'flareHold' || step.id === 'pitchOk');
+      this.cue.hidden = !urgent;                                             // 가운데 큰 신호는 바로 해야 할 때만 (잘하고 있다는 표시는 계기판 옆에)
       if (!this.cue.hidden) { this.cue.className = step.tone; this.cue.replaceChildren(...this.keyCaps(step.keys || [], true), el('div', 'cue-t', step.title)); }
       this.mark(step.hl);
     }
     this.step = step;
     this.bar.hidden = !step.bar;
     if (step.bar) { const { v, from, to, label } = step.bar; this.fill.style.width = clamp((v - from) / (to - from) * 100, 0, 100).toFixed(1) + '%'; this.barT.textContent = label; }
+    if (step.id === 'flareHold' || step.id === 'pitchOk') fly = { id: step.id, ok: true, text: step.title, keys: [] };
     const fs = fly ? fly.id + fly.text : ''; if (fs !== this.flySig) { this.flySig = fs; if (fly) { this.fly.className = fly.ok ? 'ok' : ''; this.fly.replaceChildren(...this.keyCaps(fly.keys), el('span', '', fly.text)); } }
     this.fly.hidden = !fly || !this.cue.hidden;
     this.box.hidden = false; this.place();
@@ -73,7 +74,7 @@ export class CoachUI {
   /** 안내 창의 [대신 하기] (Enter) */
   run() { if (this.level === 'full' && this.step?.run && !this.box.hidden) { this.step.run(this.api.actions); return true; } return false; }
 
-  /** 창 위치: 계기판 옆 빈 곳. 좁은 화면이면 계기판 위 왼쪽 */
+  /** 창 위치: 계기판 옆 빈 곳. 좁은 화면이면 계기판 위 왼쪽. 방향 힌트는 그 오른쪽 빈 곳 (바깥 시야를 가리지 않게) */
   place() {
     const L = this.api.inst.panelRect, W = window.innerWidth, H = window.innerHeight, b = this.box.style;
     let x = 10, w = 340, bottom = 10;
@@ -82,6 +83,12 @@ export class CoachUI {
       if (left >= 250) w = Math.min(340, left); else if (right >= 250) { x = L.x + L.w + 10; w = Math.min(340, right); } else bottom = H - L.y + 26;
     }
     const s = `${x}|${w}|${bottom}`; if (s !== this.pos) { this.pos = s; b.left = x + 'px'; b.width = w + 'px'; b.bottom = bottom + 'px'; }
+    if (!this.fly.hidden) {
+      const used = Math.max(L ? L.x + L.w : 0, bottom > 10 ? 0 : x + w) + 10, room = L ? W - used - 10 : 0, f = this.fly.style;
+      // 오른쪽에 자리가 없거나 3D 조종석(그 자리가 계기)이면 안내 창 바로 위
+      const q = room >= 190 ? [Math.min(300, room), used, 10] : [w, x, bottom + this.box.offsetHeight + 8], fp = q.join('|');
+      if (fp !== this.flyPos) { this.flyPos = fp; f.width = q[0] + 'px'; f.left = q[1] + 'px'; f.bottom = q[2] + 'px'; }
+    }
     // 계기 강조 테두리
     const R = this.hlKey && !this.hlKey.startsWith('#') ? this.rect(regionOf(this.hlKey)) : null;
     this.hl.hidden = !R || this.step?.tone === 'wait';

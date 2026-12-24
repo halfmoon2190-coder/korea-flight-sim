@@ -241,7 +241,7 @@ export class TerrainRenderer {
   showPhotos(max = 1) { for (; max > 0 && this.ready.length; max--) { const k = this.ready.shift(), p = this.photos.get(k); if (!p?.mat) continue; p.shown = true; const c = this.chunks.get(k); if (c) c.mesh.material = this.matFor(k); } }
   setSat(on) { this.satOn = on; for (const [k, c] of this.chunks) { if (on) this.loadPhoto(k); c.mesh.material = this.matFor(k); } }
   /** 출발 전에 주변 사진을 미리 받음 */
-  preload(pos, r = 26000) {
+  preload(pos, r = 48000) {
     if (!this.satOn || !this.sat) return null;
     return Promise.all(Object.keys(this.sat.tiles).filter(k => { const [i, j] = k.split(',').map(Number); return Math.hypot((i + 0.5) * CHUNK - pos.x, (j + 0.5) * CHUNK - pos.z) < r; }).map(k => this.loadPhoto(k)));
   }

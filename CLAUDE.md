@@ -67,12 +67,14 @@
     되는 것: FCU 4개 노브와 4개 버튼, FD, ND 범위, 오토브레이크, 기어(중력 내림은 두 번 클릭), 추력, 플랩, 스피드브레이크, 주기 브레이크, 사이드스틱(AP 해제). 오버헤드 · MCDU · 무전 등은 그림
     시험: `__kfs.cpCtl.screenOf(id)`로 화면 좌표를 얻어 실제 마우스 이벤트로 클릭
   - 소프트웨어 렌더링 프레임 시간(제주 이륙, 1536×730): 3D 바깥 248→189ms, 3D 계기 304→78ms, 2D 210→138ms. 사용자 PC 45fps 이상 확인
-- 위성사진 지형(2026-12, 사용자 승인: 제주 시험 적용 → 괜찮으면 인천 · 김해 · 비행 구간으로 확대): `data/sat/<지역>_<i>_<j>.jpg` + `index.json`, 제주 15장 2.3MB
+- 위성사진 지형(2026-12, 사용자 승인: 제주 시험 적용 → 괜찮으면 인천 · 김해 · 비행 구간으로 확대): `data/sat/<지역>_<i>_<j>.jpg` + `index.json`, 제주 15장 3.4MB
+  - 1차 사용자 확인: 2D 60fps 가까이, 다만 "예전보다 나아졌는지 잘 모르겠다" → 대비 · 선명도 올림(`grade`/`sharpen`), 시작 전 미리 받기 26→48km(12NM 시작 때 발밑 사진이 늦게 뜨던 문제)
+  - 다음 제안(승인 전): 낮은 고도용 입체 나무 · 집을 사진 색(숲/시가지)에 맞춰 배치
   - 조각 1장 = 지형 청크 1개(16km). 공항 9km 안은 1600px(10m), 나머지 800px(20m). 바다뿐인 조각은 없음 → 기존 바다색과 이어지게 구워 둠
   - 만들기: `pip install rasterio numpy pillow scipy` → `python3 tools/build_sat.py RKPC --cache <임시 폴더>` (클라우드에서 AWS sentinel-cogs 직접 받기 가능). 지역 추가 = `REGIONS`에 맑은 날 장면 · 범위 · UTM 구역 추가
   - 활주로 · 유도로 자리는 주변 풀색으로 메움(`pave_mask`). 바다색은 terrain.js `C` · `rawHeight`와 같은 식이므로 그쪽을 바꾸면 다시 만들 것. `MAP_MEAN` = terrain.js `SAT_MEAN`
   - terrain.js `satMaterial()`: 사진 + 무늬 2장 읽기(무늬로 읽는 위치를 흔들어 가까이서 덜 흐리게). 사진은 청크가 보일 때 받고 멀어지면 버림, 한 프레임에 1장씩 적용. 못 받으면 기존 색 그대로
-  - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/2 · 8/4로 둠. 사용자 PC 프레임은 확인 전
+  - 비용(소프트웨어 렌더링 960×540, 저고도): 사진 끔 322ms 대비 필터 8/4 553 · 4/4 492 · 4/1 362ms → `ANISO`를 품질별로 [사진, 무늬] 2/1 · 4/2 · 8/4로 둠
   - 메뉴 `store 'sat'`(기본 켬, 바로 적용). 출처 표기 필수: "Contains modified Copernicus Sentinel data 2024"
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
@@ -86,6 +88,8 @@
 - 초보자 안내(2026-12, 사용자 요청): `store 'coach'` full(단계 안내+계기 설명, 기본)/tips(설명만)/off. O 키 · 화면 위 '안내' 버튼 · 메뉴로 전환
   - `js/ops/coach.js` `Coach.update(dt, x)` → `{step, fly}`(그래픽 없음). 푸시백 ~ 게이트 주기까지 지금 할 일 하나, 직접 조종 때 방향키 힌트(예측값 기준, 톡톡 누르기), 플레어 · 복행 권고
   - `js/ui/coachui.js`: 안내 창(#coach) · 가운데 큰 신호(#coachCue) · 방향 힌트(#coachFly) · 계기 강조 테두리 · 설명 풍선(#exTip). Enter = [대신 하기]
+  - 방향 힌트 #coachFly는 계기판 오른쪽 빈 곳(자리가 없거나 3D 조종석이면 안내 창 위), 잘하고 있다는 표시도 그쪽. 가운데 #coachCue는 now/warn만 (2026-12, 사용자 지적: 시야를 가림)
+  - 점검표 완료 알림은 `checklists.js`의 `done` 문구 사용 ("착륙 (LANDING) 완료"가 착륙했다는 뜻으로 읽혔음)
   - `js/ui/explain.js`: 계기 구역 표(한 변 비율)와 한글 설명 · FMA 약어 풀이 · FCU 버튼 설명. **instruments.js · nd.js 배치를 바꾸면 `REGIONS`도 맞출 것**
   - 3D 조종석은 `cockpit.hot('scr:pfd'…)` 화면 구역으로 같은 설명을 `#cpTip`에 표시(클릭 대상 아님)
   - `tools/coachtest.js`: 안내에 나온 키만 누르는 가상의 초보자가 이륙 · 자동/직접 착륙 · 복행을 끝내는지 검사(-v 로 과정 출력). 안내 문구나 조건을 바꾸면 반드시 실행

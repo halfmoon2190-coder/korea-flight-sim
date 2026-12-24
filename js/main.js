@@ -697,7 +697,7 @@ function frame(now) {
     atc.update(dt * timeScale, ac, ap, monitor.phase, ap.lastGuide, ap.plan);
     failures.update(dt * timeScale, ac, ap, monitor.phase, speeds);
   }
-  if (running && monitor) clPanel.tick({ ac, ap, vapp: speeds.vapp, phase: monitor.phase, dt, taxiStage: taxi.active || taxi.stage === 'parked' || taxi.stage === 'done' ? taxi.stage : null, onComplete: (cl) => toast('✓ ' + cl.title + ' 완료') });
+  if (running && monitor) clPanel.tick({ ac, ap, vapp: speeds.vapp, phase: monitor.phase, dt, taxiStage: taxi.active || taxi.stage === 'parked' || taxi.stage === 'done' ? taxi.stage : null, onComplete: (cl) => toast('✓ 점검표: ' + cl.done) });
 
   model.root.position.copy(ac.pos);
   model.root.quaternion.copy(ac.q);
@@ -816,7 +816,9 @@ function updateNav() {
   const brg = Math.round(trueToMag(nv.brgTrue));
   const gs = Math.max(ac.gs / KT, 1);
   // 계획 경로 위에 있으면(또는 자동비행이 따라가는 중이면) 경로를 따라 남은 거리와 강하 지점, 벗어나 있으면 직선거리 기준
-  const g = ap.lastGuide, on = !ac.wow && g && g.i <= ap.plan.rwyIdx && (Math.abs(g.xte) < 5 * 1852 || ap.ap && ap.lat === 'NAV'), dist = on ? g.toRwy / 1852 : nv.distNm, left = on ? ap.plan.todDistance(g.s) / 1852 : 0;
+  // 활주로를 마주 보고 최종 접근 중이면(최종접근 시작 포함) 활주로 끝까지 직선거리
+  const L = ap.loc, fin = !ac.wow && !ap.ga && L && L.u < (ac.raFt < 150 ? 2500 : 0) && -L.u < 13 * 1852 && L.hdgDiff < 30 && (L.u > -300 ? Math.abs(L.v) < 150 : Math.abs(L.locDev) < 5) && !(ap.ap && ap.lat === 'NAV');
+  const g = ap.lastGuide, on = !fin && !ac.wow && g && g.i <= ap.plan.rwyIdx && (Math.abs(g.xte) < 5 * 1852 || ap.ap && ap.lat === 'NAV'), dist = fin ? Math.max(0, -L.u) / 1852 : on ? g.toRwy / 1852 : nv.distNm, left = on ? ap.plan.todDistance(g.s) / 1852 : 0;
   // 강하 중에는 점점 느려지고 마지막 20 NM은 약 175 kt
   const app = Math.min(dist, 20), cr = Math.max(0, Math.min(left, dist - app)), ete = (on ? cr / (ac.altFt * FT > ap.plan.cruiseAlt - 600 ? gs : (gs + 430) / 2) + (dist - app - cr) / ((gs + 270) / 2) + app / Math.min(175, Math.max(gs, 100)) : dist / gs) * 60;
   const tod = Math.max(0, (ac.altFt - nv.ap.elevFt - 3000) / 1000 * 3 + 10);   // 3NM/1000ft 강하 + 10NM
@@ -824,8 +826,8 @@ function updateNav() {
   box.style.top = '90px'; box.style.right = '10px'; box.style.left = 'auto';
   box.innerHTML = `목적지 <b>${nv.ap.short} ${nv.ap.icao}</b> · RWY ${route.destRwy}<br>` +
     `거리 <b>${nv.distNm.toFixed(0)} NM</b> · 방위 <b>${String(brg).padStart(3, '0')}°</b> (현재 ${String(Math.round(ac.dispHeading)).padStart(3, '0')}°)<br>` +
-    `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'}` + (on ? ` · 경로로 ${Math.round(dist)} NM` + (left > 0 ? ` · 강하까지 ${Math.round(left)} NM` : '') : ` · 강하 시작 약 ${Math.round(tod)} NM 전`) +
-    ((on ? left <= 0 && ac.pos.y - 2.9 > ap.plan.profileAlt(g.s) + 1500 * FT : nv.distNm < tod) && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : '');
+    (ac.wow && monitor?.landing ? '착륙했습니다' : `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'}` + (fin ? ` · 활주로까지 ${dist.toFixed(1)} NM` : on ? ` · 경로로 ${Math.round(dist)} NM` + (left > 0 ? ` · 강하까지 ${Math.round(left)} NM` : '') : nv.distNm < 5 ? '' : ` · 강하 시작 약 ${Math.round(tod)} NM 전`) +
+    (!fin && (on ? left <= 0 && ac.pos.y - 2.9 > ap.plan.profileAlt(g.s) + 1500 * FT : nv.distNm < tod) && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : ''));
 }
 
 /* ───────── 3단계: 자동비행 ───────── */

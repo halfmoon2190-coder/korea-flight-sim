@@ -1,9 +1,9 @@
-// 정상 체크리스트 (A320 표준 절차를 단순화). auto: 기체 상태로 자동 확인, 없으면 직접 클릭
+// 정상 체크리스트 (A320 표준 절차를 단순화). auto: 기체 상태로 자동 확인, 없으면 직접 클릭. done: 모두 끝났을 때 알림 문구(제목만 쓰면 '착륙 완료'처럼 오해됨)
 import { AC } from '../sim/a320.js';
 
 export const CHECKLISTS = [
   {
-    id: 'before_start', title: '출발 전 (BEFORE PUSHBACK)', phase: ['PREFLIGHT', 'PUSHBACK'],
+    id: 'before_start', title: '출발 전 (BEFORE PUSHBACK)', done: '출발 준비가 끝났습니다', phase: ['PREFLIGHT', 'PUSHBACK'],
     items: [
       { t: '운항 준비 확인 (탑재 · 연료 · 이륙 성능)', note: '메뉴의 운항 준비 화면' },
       { t: '목표 고도(FCU ALT) 설정', auto: (ac, ap) => ap.fcu.alt >= 3000 },
@@ -13,7 +13,7 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'before_to', title: '이륙 전 (BEFORE TAKEOFF)', phase: ['PREFLIGHT', 'TAXI_OUT'],
+    id: 'before_to', title: '이륙 전 (BEFORE TAKEOFF)', done: '이륙 준비가 끝났습니다', phase: ['PREFLIGHT', 'TAXI_OUT'],
     items: [
       { t: '이륙 성능·속도 확인 (V1/VR/V2)', note: '운항 준비 화면 또는 속도계의 1·R·2 표시' },
       { t: '플랩 이륙 위치 (1+F 또는 2)', auto: (ac) => ac.ctl.flapLever === 1 || ac.ctl.flapLever === 2 },
@@ -25,7 +25,7 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'after_to', title: '이륙 후 (AFTER TAKEOFF)', phase: ['CLIMB', 'INITIAL_CLIMB'],
+    id: 'after_to', title: '이륙 후 (AFTER TAKEOFF)', done: '이륙 후 정리가 끝났습니다', phase: ['CLIMB', 'INITIAL_CLIMB'],
     items: [
       { t: '랜딩기어 올림', auto: (ac) => ac.gearPos < 0.02, key: 'G' },
       { t: '추력 레버 CL (2)', auto: (ac) => Math.abs(ac.ctl.lever - AC.detents.CL) < 0.01, key: '2' },
@@ -35,7 +35,7 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'approach', title: '접근 (APPROACH)', phase: ['DESCENT', 'APPROACH'],
+    id: 'approach', title: '접근 (APPROACH)', done: '접근 준비가 끝났습니다', phase: ['DESCENT', 'APPROACH'],
     items: [
       { t: '접근 브리핑: 활주로 · VAPP 확인', note: '메뉴의 참고 속도 VAPP' },
       { t: '오토브레이크 LO 또는 MED', auto: (ac) => ac.ctl.autobrake === 1 || ac.ctl.autobrake === 2, key: 'K' },
@@ -45,7 +45,7 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'landing', title: '착륙 (LANDING)', phase: ['APPROACH', 'FINAL'],
+    id: 'landing', title: '착륙 (LANDING)', done: '착륙 준비가 끝났습니다 (기어 · 플랩 · 스포일러 · 속도)', phase: ['APPROACH', 'FINAL'],
     items: [
       { t: '랜딩기어 내림 (초록 3개)', auto: (ac) => ac.gearPos > 0.98, key: 'G' },
       { t: '플랩 FULL', auto: (ac) => ac.ctl.flapLever === 4, key: 'F' },
@@ -54,7 +54,7 @@ export const CHECKLISTS = [
     ],
   },
   {
-    id: 'after_ldg', title: '착륙 후 (AFTER LANDING)', phase: ['ROLLOUT', 'TAXI', 'TAXI_IN'],
+    id: 'after_ldg', title: '착륙 후 (AFTER LANDING)', done: '착륙 후 정리가 끝났습니다', phase: ['ROLLOUT', 'TAXI', 'TAXI_IN'],
     items: [
       { t: '역추력 해제', auto: (ac) => !ac.ctl.rev },
       { t: '지상 스포일러 해제', auto: (ac) => !ac.ctl.sbArmed, key: 'Shift + /' },

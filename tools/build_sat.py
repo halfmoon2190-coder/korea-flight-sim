@@ -94,8 +94,13 @@ def grade(x):
     """지표 반사율 → 게임 알베도 (선형)"""
     x = np.clip(x - np.array([.010, .012, .014]), 0.002, 1)
     lum = (x * np.array([.3, .59, .11])).sum(-1, keepdims=True)
-    x = lum + (x - lum) * 0.80                                             # 채도를 조금 낮춤
-    x = x * np.array([4.7, 4.65, 4.15]); return x / (1 + 0.85 * x)
+    x = np.clip(lum + (x - lum) * .9, .001, 1) * np.array([4.35, 4.75, 4.0])
+    y = x / (1 + 0.75 * x); m = .20                                        # 밝은 곳은 눌러 주고, 중간 밝기를 기준으로 대비를 높임
+    return np.clip(m * (y / m) ** 1.28, 0, 1)
+def sharpen(x):
+    """밭 · 길 · 숲의 경계를 또렷하게 (원본이 10m라 가까이서 흐려 보이는 것을 덜어 줌)"""
+    b1, b2 = (ndi.gaussian_filter(x, (s, s, 0)) for s in (1.1, 6))
+    return np.clip(x + (x - b1) * 1.0 + (b1 - b2) * .25, x * .45, x * 1.9)
 
 def pave_mask(osm, ox, oz, M):
     """게임이 직접 그리는 활주로 · 유도로 자리 (사진 속 포장이 번져 보이지 않게 메울 곳)"""
@@ -146,7 +151,7 @@ def main():
         water = sc * (np.clip(shallow(ndi.gaussian_filter(rgb, (1, 1, 0)), red) / ref, .75, 1.4) * (1 - w) + w)      # 먼 바다 대비 밝기 · 색 차이만 반영
         mask = pave_mask(osm, ox, oz, M)
         if mask.any(): lum = rgb.sum(-1); rgb = fill_grass(rgb, mask, (rgb[..., 1] > rgb[..., 0] * 1.03) & (lum < .36) & (ds == 0))
-        s = np.clip(ds / 25, 0, 1) * (1 - np.clip((rgb[..., 0] - .075) / .03, 0, 1) * (ds < 2500)); s = s[..., None]; out = grade(rgb) * (1 - s) + water * s
+        s = np.clip(ds / 25, 0, 1) * (1 - np.clip((rgb[..., 0] - .075) / .03, 0, 1) * (ds < 2500)); s = s[..., None]; out = grade(sharpen(rgb)) * (1 - s) + water * s
         out[rgb.sum(-1) <= 0] = sc[rgb.sum(-1) <= 0]
         near = math.hypot(max(0, abs(ax - ox - CHUNK / 2) - CHUNK / 2), max(0, abs(az - oz - CHUNK / 2) - CHUNK / 2)) < reg['near']
         if not near: M //= 2; out = out.reshape(M, 2, M, 2, 3).mean((1, 3))

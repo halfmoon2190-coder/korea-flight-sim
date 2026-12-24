@@ -219,8 +219,9 @@ table.bt tr.sum td { font-weight: 700; color: var(--accent); }
 #coachCue .co-key small { color: #3b3000; font-size: 14px; font-weight: 700; }
 #coachCue.warn { background: rgba(214,32,24,.95); color: #fff; } #coachCue.warn .co-key small { color: #ffe0dc; }
 #coachCue.good { background: rgba(30,140,75,.95); color: #fff; }
-#coachFly { display: flex; align-items: center; gap: 9px; padding: 6px 15px; border-radius: 10px; pointer-events: none; background: rgba(10,16,24,.85); border: 1px solid #ffd23f; font-size: 16px; font-weight: 700; white-space: nowrap; }
-#coachFly.ok { border-color: #2f7a4c; color: #8ff0b4; font-size: 14px; }
+#coachFly { position: fixed; z-index: 4; right: auto; min-height: 74px; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 10px; pointer-events: none; background: rgba(10,16,24,.92); border: 2px solid #ffd23f; font-size: 17px; line-height: 1.35; font-weight: 700; }
+#coachFly kbd { font-size: 20px; }
+#coachFly.ok { border: 1px solid #2f7a4c; color: #8ff0b4; font-size: 15px; }
 #coachHl { position: fixed; z-index: 3; pointer-events: none; border: 3px solid #ffd23f; border-radius: 6px; animation: hlPulse 1s infinite alternate; }
 .coach-hl { outline: 3px solid #ffd23f; outline-offset: 1px; animation: hlPulse 1s infinite alternate; }
 @keyframes hlPulse { from { opacity: 1; } to { opacity: .55; } }
