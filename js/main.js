@@ -18,6 +18,7 @@ import { Weather, WX_PRESETS } from './sim/weather.js';
 import { Clouds } from './world/clouds.js';
 import { ATC } from './ops/atc.js';
 import { FailureManager, FAILURES } from './ops/failures.js';
+import { AirlineDesk } from './ui/airline.js';
 import { defaultBrief, computeBrief, renderBrief, briefSummary, ChecklistPanel, showReport, saveLog, showLogbook, exportCsv, clearLog } from './ui/ops.js';
 import { buildAircraftModel } from './view/model.js';
 import { CameraRig } from './view/camera.js';
@@ -152,6 +153,13 @@ async function ensureKorea() {
   return korea;
 }
 
+// 항공사 임무: 메뉴의 세 번째 갈래. 비행 자체는 노선 비행(mode 'route')과 같음
+let menuTab = store.get('tab', mode); if (menuTab === 'airline') mode = 'route';
+const desk = new AirlineDesk({ store, route, brief, env: envCfg, toast: (t, ms) => toast(t, ms), running: () => running && !ac.crashed && !reportShown,
+  dirty: () => { briefKey = ''; }, openBiz: () => { for (const m of MODALS) $(m).hidden = m !== 'biz'; modalOpen = true; }, launch: () => launch(), openBrief: () => { desk.prepare(); openBrief(); } });
+/** 메뉴의 '비행 시작': 임무 갈래면 고른 임무로, 아니면 임무 없이 */
+function launch() { if (menuTab === 'airline') desk.begin(); else desk.drop(); return startFlight(); }
+
 function rwyNames(icao) {
   const ap = AIRPORTS.find(a => a.icao === icao);
   return ap.runways.flatMap(r => [r.le, r.he]);
@@ -171,7 +179,7 @@ function buildRouteMenu() {
     b.className = 'scen' + (st.id === route.start ? ' sel' : '');
     b.innerHTML = `<b>${st.title}</b><p>${st.desc}</p>`;
     b.onclick = () => { route.start = st.id; store.set('route', route); buildRouteMenu(); };
-    b.ondblclick = () => startFlight();
+    b.ondblclick = () => launch();
     list.appendChild(b);
   }
   const a = AIRPORTS.find(x => x.icao === route.dep), b = AIRPORTS.find(x => x.icao === route.dest);
@@ -199,13 +207,16 @@ function buildRouteMenu() {
   route.depRwy = $('rDepRwy').value; route.destRwy = $('rDestRwy').value;
   store.set('route', route); buildRouteMenu();
 }));
-document.querySelectorAll('.tabs [data-mode]').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; store.set('mode', mode); buildMenu(); }));
+document.querySelectorAll('.tabs [data-mode]').forEach(b => b.addEventListener('click', () => { menuTab = b.dataset.mode; mode = menuTab === 'airline' ? 'route' : menuTab; store.set('tab', menuTab); store.set('mode', mode); buildMenu(); }));
 
 function buildMenu() {
-  document.querySelectorAll('.tabs [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  $('routePanel').hidden = mode !== 'route';
+  document.querySelectorAll('.tabs [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === menuTab));
+  const air = menuTab === 'airline'; if (!running || ac.crashed || reportShown) desk.idle(air);
+  $('airPanel').hidden = !air; $('envBox').hidden = air; $('speedsInfo').hidden = air; $('startBtn').textContent = air ? '임무 시작' : '비행 시작';
+  if (air) desk.render();
+  $('routePanel').hidden = menuTab !== 'route';
   $('practicePanel').hidden = mode !== 'practice';
-  if (mode === 'route') buildRouteMenu();
+  if (menuTab === 'route') buildRouteMenu();
   const list = $('scenarioList');
   list.innerHTML = '';
   for (const s of SCENARIOS) {
@@ -213,7 +224,7 @@ function buildMenu() {
     b.className = 'scen' + (s === scenario ? ' sel' : '');
     b.innerHTML = `<b>${s.title}</b><span class="badge">${s.badge}</span><p>${s.desc}</p>`;
     b.onclick = () => { scenario = s; store.set('scenario', s.id); buildMenu(); };
-    b.ondblclick = () => startFlight();
+    b.ondblclick = () => launch();
     list.appendChild(b);
   }
   const ws = $('optWeight');
@@ -277,7 +288,7 @@ $('optCoach').onchange = (e) => setCoach(e.target.value);
 $('optTaxiIn').onchange = (e) => store.set('taxiIn', e.target.checked);
 $('optCruiseFf').onchange = (e) => store.set('cruiseFf', +e.target.value);
 $('optTodLead').onchange = (e) => store.set('todLead', +e.target.value);
-$('startBtn').onclick = () => startFlight();
+$('startBtn').onclick = () => launch();
 $('resumeBtn').onclick = () => closeModal('menu');
 
 async function startFlight() {
@@ -315,6 +326,7 @@ async function startFlight() {
   setupAutoflight();
   setupMonitor();
   setupEnvironment();
+  if (mode === 'route') desk.started({ nm: briefRes.nm, trip: briefRes.fuel.trip, taxi: briefRes.fuel.taxi }, monitor.c.fuelPlan.trip);
   input.pitch = input.roll = 0;
   running = true; paused = false;
   $('pauseLabel').hidden = true;
@@ -330,7 +342,7 @@ async function startFlight() {
   audio.start(); audio.spoken.clear(); feel.shake.reset();
   closeModal('menu');
   const title = mode === 'route' ? `${route.dep} → ${route.dest} · ${ROUTE_STARTS.find(s => s.id === route.start).title}` : scenario.title;
-  toast(title + (route.start === 'gate' && mode === 'route' ? ` — 게이트 ${taxi.stand.name}. E: 푸시백 요청, J: 자동 지상 활주` : isTakeoff ? ' — N: 주기 브레이크 해제, 4: TOGA' : ''), 5000);
+  toast((desk.run ? `🏢 ${desk.run.m.title} · ` : desk.stash ? '연습 비행 (손익에 반영되지 않음) · ' : '') + title + (route.start === 'gate' && mode === 'route' ? ` — 게이트 ${taxi.stand.name}. E: 푸시백 요청, J: 자동 지상 활주` : isTakeoff ? ' — N: 주기 브레이크 해제, 4: TOGA' : ''), 5000);
 }
 
 /* 비행 중에 메뉴를 열면 지금 비행의 노선을 보관: 메뉴에서 도착지를 바꾸고 '계속 비행'을 누르면 목적지 변경으로 처리 */
@@ -343,7 +355,7 @@ function settleMenu(apply) {
 }
 function restorePlanned() { if (planned) { Object.assign(route, planned); planned = null; } }
 
-const MODALS = ['dest', 'menu', 'settings', 'help', 'brief', 'report', 'logbook'];
+const MODALS = ['dest', 'menu', 'settings', 'help', 'brief', 'report', 'logbook', 'biz'];
 function openModal(id) {
   for (const m of MODALS) $(m).hidden = m !== id;
   modalOpen = true;
@@ -436,6 +448,7 @@ function handleAction(a) {
       return;
     case 'logbook': showLogbook(); modalOpen = true; return;
     case 'closeLogbook': closeModal('logbook'); return;
+    case 'closeBiz': $('biz').hidden = true; openModal('menu'); return;
     case 'closeReport': closeModal('report'); return;
     case 'closeBrief': closeModal('brief'); openModal('menu'); return;
     case 'closeDest': closeModal('dest'); return;
@@ -581,7 +594,7 @@ function processEvents() {
     if (e.type === 'tailstrike') { toast('⚠ 꼬리 접촉 (TAIL STRIKE)', 3000); }
     if (e.type === 'crash') {
       $('crashReason').textContent = e.reason;
-      $('crash').hidden = false;
+      $('crash').hidden = false; $('crashAir').hidden = !desk.run;
       audio.mute(true);
     }
   }
@@ -801,7 +814,7 @@ window.__kfs = {
   /** 테스트용 빨리 감기 (초) */
   weather, atc, failures, env, setEnv: (cfg) => Object.assign(envCfg, cfg),
   ff(sec) { const n = Math.round(sec / DT); for (let i = 0; i < n && !ac.crashed; i++) { ac.wind = weather.sample(DT, ac.altFt, Math.max(0, ac.ra), ac.hdgOffset || 0); ap.update(DT); taxi.preStep(DT, ac); ac.step(DT); taxi.postStep(DT, ac); if (i % 120 === 0) { ac.hdgOffset = hdgOffsetAt(); if (running && monitor) updateTaxi(1); } } processEvents(); },
-  taxi, tug, autoFf, coach, coachUi,
+  taxi, tug, autoFf, coach, coachUi, desk, launch,
 };
 
 /* ───────── 2단계 보조 기능 ───────── */
@@ -831,6 +844,11 @@ function nearRunway(x, z) {
   for (const r of world.runways) if (Math.hypot(x - r.center.x, z - r.center.z) < r.L / 2 + 6000) return true;
   return false;
 }
+/** 임무 비행: 정시 도착까지 남은 시간 한 줄 */
+function airLine() {
+  const m = desk.left(airMin()); if (m === null || !desk.run) return '';
+  return `<br>🏢 ${desk.run.m.title} · ` + (m >= 0 ? `정시 도착까지 <b>${Math.floor(m)}분</b>` : `<b class="bad-t">${Math.ceil(-m)}분 지연</b>`);
+}
 function updateNav() {
   updateReroute();
   const box = $('navBox'), fb = $('ffBtn');
@@ -853,7 +871,7 @@ function updateNav() {
   box.innerHTML = `목적지 <b>${nv.ap.short} ${nv.ap.icao}</b> · RWY ${route.destRwy}<br>` +
     `거리 <b>${nv.distNm.toFixed(0)} NM</b> · 방위 <b>${String(brg).padStart(3, '0')}°</b> (현재 ${String(Math.round(ac.dispHeading)).padStart(3, '0')}°)<br>` +
     (ac.wow && monitor?.landing ? '착륙했습니다' : `예상 ${ete < 600 ? Math.round(ete) + '분' : '--'}` + (fin ? ` · 활주로까지 ${dist.toFixed(1)} NM` : on ? ` · 경로로 ${Math.round(dist)} NM` + (left > 0 ? ` · 강하까지 ${Math.round(left)} NM` : '') : nv.distNm < 5 ? '' : ` · 강하 시작 약 ${Math.round(tod)} NM 전`) +
-    (!fin && (on ? left <= 0 && ac.pos.y - 2.9 > ap.plan.profileAlt(g.s) + 1500 * FT : nv.distNm < tod) && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : ''));
+    (!fin && (on ? left <= 0 && ac.pos.y - 2.9 > ap.plan.profileAlt(g.s) + 1500 * FT : nv.distNm < tod) && ac.altFt > nv.ap.elevFt + 4000 ? ' <b>← 강하하세요</b>' : '')) + airLine();
 }
 
 /* ───────── 3단계: 자동비행 ───────── */
@@ -1100,12 +1118,13 @@ async function openBrief() {
   modalOpen = true;
   const upd = () => { recomputeBrief(); renderBrief(brief, briefRes, route); };
   upd();
-  const bind = (id, key, num = false) => { $(id).onchange = () => { brief[key] = num ? +$(id).value : $(id).value; store.set('brief', brief); upd(); }; };
+  const bind = (id, key, num = false) => { $(id).onchange = () => { brief[key] = num ? +$(id).value : $(id).value; if (!desk.stash) store.set('brief', brief); upd(); }; };
+  $('bPax').disabled = $('bCargo').disabled = !!desk.stash;      // 임무의 탑재량은 정해져 있음
   bind('bPax', 'pax', true); bind('bCargo', 'cargo', true); bind('bExtra', 'extra', true); bind('bFl', 'fl');
   bind('bAltn', 'altn'); bind('bFlap', 'toFlap', true); bind('bThr', 'thrust'); bind('bFlex', 'flex'); bind('bAb', 'ab', true);
 }
 $('briefBtn').onclick = () => openBrief();
-$('bApply').onclick = () => { closeModal('brief'); startFlight(); };
+$('bApply').onclick = () => { closeModal('brief'); launch(); };
 $('bSave').onclick = () => { closeModal('brief'); openModal('menu'); };
 $('lbCsv').onclick = () => exportCsv();
 $('lbClear').onclick = () => clearLog();
@@ -1133,6 +1152,8 @@ function setupMonitor() {
   });
   pendingReportAt = 0;
 }
+/** 푸시백(출발)부터 지금 또는 주기까지 걸린 게임 속 시간(분) */
+const airMin = () => monitor?.t.off == null ? 0 : ((monitor.t.stop ?? ac.time) - monitor.t.off) / 60;
 function finishFlight() {
   if (!monitor || reportShown) return;
   settleMenu(false);
@@ -1143,8 +1164,9 @@ function finishFlight() {
   const todTxt = envCfg.tod !== 'day' ? ' · ' + { dawn: '새벽', dusk: '석양', night: '야간' }[envCfg.tod] : '';
   const failTxt = failures.fired ? ' · 고장: ' + FAILURES[failures.pick].label : '';
   const rep = monitor.report({ routeText: routeText + wxTxt + todTxt + failTxt });
+  const pl = mode === 'route' ? desk.finish(rep, { usedMin: airMin(), landedAt: rep.landing ? AIRPORTS.find(a => korea.nav(ac.pos, a.icao).distNm < 4)?.icao ?? null : null }) : null;
   for (const m of MODALS) $(m).hidden = true;
-  showReport(rep); modalOpen = true;
+  showReport(rep, pl?.html); modalOpen = true;
   saveLog({
     date: rep.date, route: mode === 'route' ? `${route.dep}→${route.dest}` : '연습', start, flightMin: rep.flightMin, blockMin: rep.blockMin,
     fuelUsed: rep.fuelUsed, fuelRemain: rep.fuelRemain, maxAlt: rep.maxAlt, landingGrade: rep.landing?.grade ?? null, landingPts: rep.landing?.pts ?? null,

@@ -22,6 +22,7 @@
 | + | 3D 조종석, 계기판 크기 선택 | ✅ |
 | + | 게이트 푸시백 · 유도로 지상 활주(안내선 · 정지선 · 자동 지상 활주 · 지상관제) · 착륙 후 게이트 주기 · 순항 자동 빨리 감기 | ✅ |
 | + | 실제 공항 배치(OpenStreetMap): 유도로 이름 · 계류장 · 터미널 건물 · 탑승교 · 주기장 번호, 지상 활주도 실제 유도로를 따라감 | ✅ |
+| 추가 | 항공사 임무(등급별 임무 15종) · 비행별 손익계산서(계획 대비 실적) · 단가 설정 · 엑셀용 저장 | ✅ |
 | + | 공항 그래픽: 표면 질감 · 타이어 자국 · 유리 외벽 · 유도로 표지판 · 건물 그림자 · 밤 투광등 · 주기된 비행기와 지상 차량 | 🧪 시험 중 |
 
 ## 구성
@@ -44,6 +45,8 @@
 - `js/audio.js` — 엔진음 · 콜아웃
 - `tools/simtest.js` — 비행 물리 자동 검증 (`node tools/simtest.js`)
 - `tools/aptest.js` — 자동비행 검증 (`node tools/aptest.js --route`: 인천→김해 실제 지형 자동비행 · 자동착륙)
+- `js/ops/airline.js` · `js/ui/airline.js` — 항공사 임무 · 손익계산(가상 단가) · 경영 실적 · CSV
+- `tools/airlinetest.js` — 임무 · 손익 검증 (`node tools/airlinetest.js`)
 - `tools/taxitest.js` — 지상 활주 검증 (`node tools/taxitest.js`: 세 공항 게이트↔활주로 경로 · 푸시백 · 자동 지상 활주 · 게이트 주기)
 - `css/` — 스타일
 - `vendor/` — 외부 라이브러리 (three.js r170, MIT 라이선스)

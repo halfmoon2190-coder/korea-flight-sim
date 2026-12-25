@@ -98,7 +98,7 @@
   - `build_scenery.py`: 공항에서 9km 밖은 멀수록 작은 건물을 뺌(자료 크기), 판상형 아파트 높이 추정, 숲 자료 여러 장(3°) 이어 붙임
   - 자료가 있는 조각 안의 상자 건물만 `old`로 숨김(`scn.has(x, z)`) → 도시가 경계에 걸쳐도 겹치지 않음
   - `scenery.js` `load()`: 조각을 하나씩, 가까운 것부터, 7ms마다 쉬며 풂. 땅 높이 격자 `T.gnd`는 조각마다 1개를 칸이 같이 씀(불러올 때 멈칫함 방지)
-  - 비용(소프트웨어 렌더링, 2.5km 앞 2D 조종석 '보통'): 인천 118 → 163ms, 김해 98 → 165ms, 제주 159 → 166ms. **인천 · 김해의 사용자 PC fps는 확인 전**
+  - 비용(소프트웨어 렌더링, 2.5km 앞 2D 조종석 '보통'): 인천 118 → 163ms, 김해 98 → 165ms, 제주 159 → 166ms. 인천 · 김해도 사용자 PC 55fps 이상 확인(2026-12)
 - OSM 자료 갱신: 사용자 PC에서 `tools/osm-export.html`(사이트) → 원본 3개를 GitHub `data/osm-raw/`에 업로드 → `python3 tools/build_osm.py --raw data/osm-raw`
   (클라우드 환경에서는 overpass-api.de · download.geofabrik.de 연결이 끊겨 직접 받을 수 없었음)
 - 포장 높이(로그 깊이 버퍼라 polygonOffset 무효 → y 띄움): 계류장 0.10, 유도로 0.14, 원판 0.135, 노란 선 0.22, 활주로 0.12/0.22
@@ -126,6 +126,14 @@
   - `js/nav/divert.js`(그래픽 없음): `runwayOptions()` · `pickRunway()`(앞산 · 2,200m 미만 제외, 맞바람 쪽에서 가장 가까운 경로) · `estimate()`(거리 · 시간 · 연료). 창은 `js/ui/destpanel.js`
   - main.js `changeDest()` → 공중은 `reroute(target)`, 이륙 전은 계획만 다시 만듦. 뒤처리는 `afterPlan()` 한 곳(관제 · 평가 연료 · 빨리 감기 · `route.dest`)
   - `route`는 지금 비행의 노선이자 메뉴 선택값: 비행 중 메뉴는 `menuLive`에 보관했다가 `settleMenu()`로 되돌리거나 목적지 변경으로 처리. `planned` = 원래 도착지(다시 시작할 때 복구)
+- 항공사 임무 · 손익(2026-12, 사용자 승인): 메뉴 세 번째 갈래(`menuTab` 'airline', `store 'tab'`). **비행은 그대로 `mode==='route'`**
+  - `js/ops/airline.js`(그래픽 없음): `RATES`(가상 단가) · `TEMPLATES`(임무 15종, lv 0~3) · `offers(st)`(같은 seq · 위치 · 등급이면 같은 목록) · `budget()` 계획 · `result()` 실적 · `settle()` 계정별 금액 · `commit()` 회사 상태 반영 · `plRows()` 엑셀 표
+  - 계정 구분 rev/var/ext/fix → 매출 − 변동비 − 특별비용 = 공헌이익, − 고정비 = 영업이익. 새 계정은 `ACCOUNTS`에만 넣으면 표 · CSV에 나옴
+  - 시계는 `monitor.t.off`(PREFLIGHT가 끝난 때)부터 주기까지 게임 속 시간. 중간부터 시작하면 건너뛴 구간은 계획대로 운항한 것으로 계산, 경력 점수만 줄임
+  - `js/ui/airline.js` `AirlineDesk`: `prepare()`가 노선 · 탑재 · 날씨를 임무 값으로 바꾸고 원래 설정은 `stash`에 보관(저장소에는 쓰지 않음) → `idle()`/`drop()`에서 되돌림. 비행 시작 버튼은 `launch()`(임무 여부 결정), 다시 시작은 `startFlight()`
+  - 정산은 `finishFlight()`에서 한 번만. 공중에서 끝내기 · 다시 시작은 반영 안 함, 사고 뒤 '평가서 보기'는 사고 정산, 다른 공항 착륙은 회항
+  - 실제 비행의 시간 · 연료는 계획의 99~100%(안내대로 비행한 3개 노선 측정) → 연료 목표 105%, 정시 15분
+  - `store 'airline'` = 현금(자본금 1억) · xp · 평판 · 위치 · 누적 · 기록 200건 · 바꾼 단가
 - 속도계(2026-12, 사용자 요청): 고도처럼 현재 속도 상자(1 kt 단위, 0부터). 땅에서는 아래에 `GS`(지상 속도)도 표시. 알파벳 키는 모두 사용 중
 - 빨리 감기 버튼 `#ffBtn`(2→4→8배→정상). `=`/`-` 키 · 순항 자동 빨리 감기와 같은 `timeScale` 사용. 할 일이 생기면 정상 속도로 돌아옴
 - 화면 위 알림은 `#topStack`에 쌓임(경고 → 큰 신호 → 방향 힌트 → toast). 지형 경고는 이륙 후 6초간, 상승 중 저고도에서는 여유를 줄여 오경보 방지
@@ -144,6 +152,7 @@ node tools/aptest.js --route   # 자동비행·날씨·고장·관제·인천→
 node tools/taxitest.js         # 유도로 네트워크·푸시백·자동 지상 활주·게이트 주기 (세 공항, OSM 자료 사용)
 node tools/taxitest.js --approx  # 같은 검사를 근사 배치로
 for i in 1 2 3 4; do node tools/diverttest.js --part $i/4 & done; wait    # 목적지 변경 후 착륙 · 활주로 추천 · 시간/연료 예상
+node tools/airlinetest.js      # 임무 목록 · 손익 계산 · 회사 상태
 node tools/coachtest.js        # 초보자 안내대로 비행하면 착륙까지 되는지
 for i in 1 2 3 4; do node tools/reroutetest.js --part $i/4 & done; wait   # 무작위 위치에서 새 경로로 착륙 · 정상 비행에서 잘못 권하지 않는지
 ```
@@ -167,5 +176,5 @@ for i in 1 2 3 4; do node tools/reroutetest.js --part $i/4 & done; wait   # 무�
 - 체크리스트 `before_start`(게이트 출발 전용), `clState.allowed`로 시작 방식별 체크리스트만 따라감. 평가서에 '지상 활주' 항목.
 
 ## 남은 아이디어 (사용자에게 제안한 것)
-김해 선회접근(Circling), 경유지 편집, 오버헤드 패널 조작(외부 조명 · 좌석벨트 등), 공항 추가(김포·청주 등), 실시간 날씨 연동, 승객 안내방송·만족도.
+착륙 다시 보기, 저장 · 이어하기, 기내 안내방송 · 좌석벨트, 하늘의 다른 비행기, 비행 구간 위성사진, 핸드폰 조종(사용자가 필요할 때 상의), 임무 기간별(월) 손익 추이, 김해 선회접근(Circling), 경유지 편집, 오버헤드 패널 조작(외부 조명 · 좌석벨트 등), 공항 추가(김포·청주 등), 실시간 날씨 연동.
 측풍 자동착륙은 중심선에서 최대 약 11m 벗어날 수 있음(개선 여지). 착륙거리는 공식 기반(이륙거리만 물리 시뮬).

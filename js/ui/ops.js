@@ -71,7 +71,7 @@ export function computeBrief(b, route, geo, perfCache = {}) {
   const ld = landingDistance({ lw, autobrake: +b.ab, vapp: sp.vapp });
   return {
     altn, altnDist, cruiseFt, payload, zfw, tow, lw, fuel, checks, thrust, flexTemp, flexMax: pc.flexMax,
-    to, tora: geo.depRwyLen, ld, lda: geo.destRwyLen, vapp: sp.vapp, time: tripTime(geo.planDistNm), wind: geo.wind,
+    to, tora: geo.depRwyLen, ld, lda: geo.destRwyLen, vapp: sp.vapp, time: tripTime(geo.planDistNm), nm: geo.planDistNm, wind: geo.wind,
   };
 }
 
@@ -170,7 +170,8 @@ export class ChecklistPanel {
 }
 
 /* ───────── 운항 평가서 ───────── */
-export function showReport(rep) {
+export function showReport(rep, plHtml = '') {
+  $('rpPl').innerHTML = plHtml; $('rpPl').hidden = !plHtml;
   $('rpGrade').textContent = rep.grade; $('rpGrade').className = 'grade ' + rep.grade;
   $('rpTitle').textContent = rep.crashed ? '비행 중단 — ' + rep.crashed : `운항 평가 ${rep.overall}점`;
   $('rpSub').textContent = `${rep.routeText || ''}`;

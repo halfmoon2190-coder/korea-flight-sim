@@ -19,7 +19,7 @@ export class FlightMonitor {
     this.airborne = !ctx.ac.wow;
     this.startTime = ctx.ac.time;
     this.startFuel = ctx.ac.fuel;
-    this.t = { takeoff: null, landing: null, stop: null };
+    this.t = { off: null, takeoff: null, landing: null, stop: null };      // off: 푸시백 · 활주를 시작한 때
     this.gates = {};
     this.lastWarn = new Set();
     this.maxAlt = ctx.ac.altFt;
@@ -71,6 +71,7 @@ export class FlightMonitor {
       else if (vsFpm < -500) this.setPhase('DESCENT');
       else if (this.c.cruiseFt && ac.altFt > this.c.cruiseFt - 1500) this.setPhase('CRUISE');
     }
+    if (this.t.off === null && this.phase !== 'PREFLIGHT') this.t.off = ac.time;
     this.c.checklists?.follow(this.phase);
 
     /* ── 이륙 ── */
